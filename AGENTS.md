@@ -90,3 +90,15 @@ ORDER BY o.tier, repo
 - Do **not** force-poll inside loops or multi-agent fan-outs; rely on the 6-hour cron job (`scripts/poll.sh`) and query the existing Neo4j snapshot.
 - Use `refresh_repo(path, force=False)` only immediately after modifying commits, manifests, or code-map indexes in that specific repo.
 - Use `force=True` only when scanner logic changed, a local code-map index (`.codegraph/codegraph.db` or `graphify-out/graph.json`) was rebuilt without a HEAD/manifest change, or graph corruption is suspected.
+
+## Agent Skills & Quick CLI
+
+Install reusable skills into `~/.agents/skills/`:
+
+```bash
+./scripts/install-skills.sh
+```
+
+- `skills/repograph-query/SKILL.md` — repo discovery, dependency tracing, symbol search, Cypher recipes
+- `skills/ontology-lookup/SKILL.md` — read-only BFO 4-tier lookup and grounding rules
+- `./scripts/repograph-quick.sh {health|stats|repos [q]|deps <repo> [level]|symbol <q>|ont <q>}` — CLI wrapper over `http://127.0.0.1:8799/api/*`
