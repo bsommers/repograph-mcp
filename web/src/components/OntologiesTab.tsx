@@ -4,10 +4,13 @@ import {
   type OntologyGraphPayload,
   type OntologyModule,
   type OntologyModuleDetail,
+  type OntologySceneDocument,
+  type OntologySceneNode,
   type OntologyTerm,
 } from "../api";
 import type { GraphLayoutId, HashState } from "../urlState";
 import { InteractiveGraph } from "./InteractiveGraph";
+import { OntologyStackView } from "./OntologyStackView";
 
 const TIERS = ["", "1", "2", "3", "4", "bridge", "meta"];
 const STATUSES = ["", "catalog", "vendored", "example-tier4", "unpublished"];
@@ -17,10 +20,11 @@ interface OntologiesTabProps {
   initialState: HashState;
   onSyncHash: (patch: Partial<Record<keyof HashState, string | null | undefined>>, replace?: boolean) => void;
   onOpenRepo: (repoName: string) => void;
+  onOpenGraph: (repoName: string, tool?: string) => void;
 }
 
-export function OntologiesTab({ initialState, onSyncHash, onOpenRepo }: OntologiesTabProps) {
-  const [viewMode, setViewMode] = useState<"table" | "graph">(initialState.view ?? "graph");
+export function OntologiesTab({ initialState, onSyncHash, onOpenRepo, onOpenGraph }: OntologiesTabProps) {
+  const [viewMode, setViewMode] = useState<"table" | "graph" | "stack">(initialState.view ?? "graph");
   const [layout, setLayout] = useState<GraphLayoutId>(initialState.layout ?? "tree-td");
   const [tier, setTier] = useState(initialState.tier ?? "");
   const [status, setStatus] = useState(initialState.status ?? "");
@@ -29,6 +33,8 @@ export function OntologiesTab({ initialState, onSyncHash, onOpenRepo }: Ontologi
 
   const [modules, setModules] = useState<OntologyModule[]>([]);
   const [graphData, setGraphData] = useState<OntologyGraphPayload | null>(null);
+  const [sceneData, setSceneData] = useState<OntologySceneDocument | null>(null);
+  const [selectedSceneNode, setSelectedSceneNode] = useState<OntologySceneNode | null>(null);
   const [modLoading, setModLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,10 +79,12 @@ export function OntologiesTab({ initialState, onSyncHash, onOpenRepo }: Ontologi
     Promise.all([
       api.ontologies(tier || undefined, status || undefined),
       api.ontologyGraph(tier || undefined, status || undefined),
+      api.ontologyScene({ tier: tier || undefined, status: status || undefined, include_repos: true }),
     ])
-      .then(([listRes, graphRes]) => {
+      .then(([listRes, graphRes, sceneRes]) => {
         setModules(listRes.items);
         setGraphData(graphRes);
+        setSceneData(sceneRes);
       })
       .catch((err: Error) => setError(err.message))
       .finally(() => setModLoading(false));
@@ -126,7 +134,19 @@ export function OntologiesTab({ initialState, onSyncHash, onOpenRepo }: Ontologi
   }, [modDetail, modTermFilter]);
 
   const selectModule = (id: string) => {
+    setSelectedSceneNode(null);
     setSelectedModId(id);
+  };
+
+  const handleExportScene = () => {
+    if (!sceneData) return;
+    const blob = new Blob([JSON.stringify(sceneData, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "repograph-bfo-scene-1.0.0.json";
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -147,6 +167,13 @@ export function OntologiesTab({ initialState, onSyncHash, onOpenRepo }: Ontologi
               onClick={() => setViewMode("graph")}
             >
               Graph View
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === "stack"}
+              onClick={() => setViewMode("stack")}
+            >
+              3D Stack
             </button>
             <button
               type="button"
@@ -291,11 +318,34 @@ export function OntologiesTab({ initialState, onSyncHash, onOpenRepo }: Ontologi
               layout={layout}
               onLayoutChange={setLayout}
               selectedNodeId={selectedModId}
-              onSelectNode={(n) => setSelectedModId(n?.id ?? null)}
+              onSelectNode={(n) => {
+                setSelectedSceneNode(null);
+                setSelectedModId(n?.id ?? null);
+              }}
+              onNodeDoubleClick={(n) => {
+                const slug = String(n.repo_slug || n.repo_name || "");
+                if (String(n.tier) === "4" && slug) onOpenGraph(slug);
+              }}
               clusterMode="tier"
               loading={modLoading}
               ariaLabel="Ontology stack import graph"
               emptyMessage="No ontology modules match selected filters."
+            />
+          ) : viewMode === "stack" ? (
+            <OntologyStackView
+              scene={sceneData}
+              loading={modLoading}
+              selectedNodeId={selectedSceneNode?.id ?? selectedModId}
+              onSelectNode={(n) => {
+                setSelectedSceneNode(n);
+                if (n && !n.id.startsWith("repo:") && !n.id.startsWith("term:")) {
+                  setSelectedModId(n.id);
+                } else {
+                  setSelectedModId(null);
+                }
+              }}
+              onDrillToGraph={(slug) => onOpenGraph(slug)}
+              onExportScene={handleExportScene}
             />
           ) : (
             <div className="table-wrap" role="region" aria-label="Ontology modules" tabIndex={0}>
@@ -384,8 +434,49 @@ export function OntologiesTab({ initialState, onSyncHash, onOpenRepo }: Ontologi
         </div>
 
         <aside className="panel" aria-label="Ontology module inspector">
-          <h2 style={{ margin: "0 0 8px", fontSize: "1rem" }}>Module Inspector</h2>
-          {!selectedModId ? (
+          <h2 style={{ margin: "0 0 8px", fontSize: "1rem" }}>
+            {selectedSceneNode?.id.startsWith("repo:") ? "Tier-4 Code Graph" : "Module Inspector"}
+          </h2>
+          {selectedSceneNode?.id.startsWith("repo:") ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span className="chip chip-warning mono">T4</span>
+                  <strong>{selectedSceneNode.label}</strong>
+                </div>
+                <span className="chip chip-info">code-graph</span>
+              </div>
+              {selectedSceneNode.description ? (
+                <div style={{ fontSize: "0.84rem" }}>{selectedSceneNode.description}</div>
+              ) : null}
+              <dl className="kv-grid">
+                <dt>Repository</dt>
+                <dd className="mono">{String(selectedSceneNode.properties?.repoName || selectedSceneNode.label)}</dd>
+                <dt>Language</dt>
+                <dd className="mono">{String(selectedSceneNode.properties?.language || "—")}</dd>
+                <dt>Graphs</dt>
+                <dd className="mono">{String(selectedSceneNode.properties?.graphCount ?? 0)}</dd>
+                <dt>Total Nodes</dt>
+                <dd className="mono">{String(selectedSceneNode.properties?.totalNodes ?? 0)}</dd>
+              </dl>
+              <div className="quick-links">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onOpenGraph(String(selectedSceneNode.properties?.repoSlug || selectedSceneNode.properties?.repoName || selectedSceneNode.label))}
+                >
+                  Drill into Graph Explorer →
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onOpenRepo(String(selectedSceneNode.properties?.repoSlug || selectedSceneNode.properties?.repoName || selectedSceneNode.label))}
+                >
+                  Open Repo
+                </button>
+              </div>
+            </div>
+          ) : !selectedModId ? (
             <div className="muted" style={{ fontSize: "0.84rem" }}>
               Select any ontology module node or table row to inspect its imports, hosting repository, publication status, and defined terms.
             </div>
@@ -445,6 +536,25 @@ export function OntologiesTab({ initialState, onSyncHash, onOpenRepo }: Ontologi
                 <dt>Terms</dt>
                 <dd className="mono">{modDetail.terms.length}</dd>
               </dl>
+
+              {modDetail.repo?.name ? (
+                <div className="quick-links">
+                  <button
+                    type="button"
+                    className={`btn btn-sm${String(modDetail.module.tier) === "4" ? " btn-primary" : ""}`}
+                    onClick={() => onOpenGraph(modDetail.repo!.slug || modDetail.repo!.name!)}
+                  >
+                    Drill into Graph Explorer →
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={handleExportScene}
+                  >
+                    Export OGV JSON
+                  </button>
+                </div>
+              ) : null}
 
               {modDetail.imported_modules.length > 0 ? (
                 <div>

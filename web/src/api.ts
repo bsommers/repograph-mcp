@@ -164,6 +164,44 @@ export interface OntologyModuleDetail {
   imported_by: OntologyModuleRef[];
 }
 
+export interface OntologySceneGraph {
+  id: string;
+  label: string;
+  tier: 1 | 2 | 3 | 4;
+  colorToken?: string;
+  description?: string;
+}
+
+export interface OntologySceneNode {
+  id: string;
+  label: string;
+  tier: 1 | 2 | 3 | 4;
+  graphId: string;
+  uri?: string | null;
+  kind?: "class" | "property" | "shape" | "instance" | "event" | "subgraph";
+  description?: string | null;
+  sourceRef?: string | null;
+  properties?: Record<string, unknown>;
+}
+
+export interface OntologySceneEdge {
+  id: string;
+  source: string;
+  target: string;
+  predicate: string;
+  label?: string;
+  directed?: boolean;
+}
+
+export interface OntologySceneDocument {
+  schemaVersion: "1.0.0";
+  id: string;
+  title: string;
+  graphs: OntologySceneGraph[];
+  nodes: OntologySceneNode[];
+  edges: OntologySceneEdge[];
+}
+
 export interface GraphPayload {
   nodes: GraphNodeData[];
   edges: GraphEdgeData[];
@@ -244,6 +282,8 @@ export const api = {
     fetchJson<{ items: OntologyModule[] }>(`/api/ontologies${qs({ tier, status })}`),
   ontologyGraph: (tier?: string, status?: string) =>
     fetchJson<OntologyGraphPayload>(`/api/ontologies/graph${qs({ tier, status })}`),
+  ontologyScene: (params: { tier?: string; status?: string; include_repos?: boolean; term_limit?: number } = {}) =>
+    fetchJson<OntologySceneDocument>(`/api/ontologies/scene${qs(params)}`),
   ontologyModule: (id: string) =>
     fetchJson<OntologyModuleDetail>(`/api/ontologies/module/${encodeURIComponent(id)}`),
   searchOntologies: (q: string, tier?: string, kind?: string, limit = 80) =>

@@ -549,6 +549,259 @@ async def spa_serve(request: Request) -> Response:
     )
 
 
+def _scene_tier(raw: Any) -> int:
+    s = str(raw or "").strip().lower()
+    if s in ("1", "tier1", "tier-1", "meta"):
+        return 1
+    if s in ("2", "tier2", "tier-2"):
+        return 2
+    if s in ("3", "tier3", "tier-3", "bridge"):
+        return 3
+    return 4
+
+
+async def api_ontologies_scene(request: Request) -> JSONResponse:
+    """Export BFO 4-tier ontology graph as ontology-graph-visualizer scene-1.0.0 JSON-IR."""
+    tier_filter = request.query_params.get("tier") or None
+    status_filter = request.query_params.get("status") or None
+    include_repos = _parse_bool(request.query_params.get("include_repos"))
+    if include_repos is None:
+        include_repos = True
+    term_limit = _parse_int(request.query_params.get("term_limit"), default=0, lo=0, hi=500)
+
+    def _query(db: GraphDBClient) -> dict[str, Any]:
+        where: list[str] = []
+        params: dict[str, Any] = {}
+        if tier_filter:
+            where.append("toString(o.tier) = toString($tier)")
+            params["tier"] = tier_filter
+        if status_filter:
+            where.append("o.publication_status = $status")
+            params["status"] = status_filter
+        q = "MATCH (o:OntologyModule)"
+        if where:
+            q += " WHERE " + " AND ".join(where)
+        q += """
+        OPTIONAL MATCH (r:LocalRepository)-[:HOSTS_ONTOLOGY]->(o)
+        RETURN o.id AS id, o.iri AS iri, o.prefix AS prefix, o.tier AS tier,
+               o.label AS label, o.definition AS definition,
+               o.publication_status AS publication_status,
+               o.term_count AS term_count, o.repo_name AS repo_name,
+               o.file_path AS file_path, o.imports AS imports,
+               r.id AS repo_id, coalesce(r.slug, r.name) AS repo_slug,
+               r.name AS hosted_repo_name, r.primary_language AS primary_language
+        ORDER BY o.tier, o.prefix, o.id
+        """
+        rows = db.run_read_cypher(q, params)
+
+        tier_meta = {
+            1: ("tier1-foundation", "Tier 1 — Foundation (BFO / Meta)", "accent"),
+            2: ("tier2-middle", "Tier 2 — Middle (CCO / Core)", "info"),
+            3: ("tier3-domain", "Tier 3 — Domain & Bridge", "success"),
+            4: ("tier4-instance", "Tier 4 — Instances & Code Graphs", "warning"),
+        }
+        graphs_map: dict[int, dict[str, Any]] = {}
+        nodes: list[dict[str, Any]] = []
+        edges: list[dict[str, Any]] = []
+        iri_to_id: dict[str, str] = {}
+        prefix_to_id: dict[str, str] = {}
+        node_ids: set[str] = set()
+        seen_edges: set[tuple[str, str, str]] = set()
+
+        def _ensure_graph(t: int) -> str:
+            gid, glabel, color = tier_meta[t]
+            if t not in graphs_map:
+                graphs_map[t] = {
+                    "id": gid,
+                    "label": glabel,
+                    "tier": t,
+                    "colorToken": color,
+                }
+            return gid
+
+        for r in rows:
+            oid = r.get("id")
+            if not oid or oid in node_ids:
+                continue
+            t = _scene_tier(r.get("tier"))
+            gid = _ensure_graph(t)
+            node_ids.add(oid)
+            prefix = r.get("prefix") or ""
+            iri = r.get("iri") or ""
+            if iri:
+                iri_to_id[_norm_iri(iri)] = oid
+            if prefix:
+                prefix_to_id[prefix.strip().lower()] = oid
+
+            repo_name = r.get("hosted_repo_name") or r.get("repo_name")
+            repo_slug = r.get("repo_slug") or r.get("repo_name")
+            raw_imports = r.get("imports") or []
+            if not isinstance(raw_imports, list):
+                raw_imports = [str(raw_imports)] if raw_imports else []
+
+            nodes.append(
+                {
+                    "id": oid,
+                    "label": prefix or r.get("label") or oid,
+                    "tier": t,
+                    "graphId": gid,
+                    "uri": iri or None,
+                    "kind": "instance" if t == 4 else "class",
+                    "description": r.get("definition") or r.get("label") or None,
+                    "sourceRef": r.get("file_path") or None,
+                    "properties": {
+                        "fullLabel": r.get("label") or "",
+                        "prefix": prefix,
+                        "rawTier": str(r.get("tier") or ""),
+                        "publicationStatus": r.get("publication_status") or "unknown",
+                        "termCount": r.get("term_count") or 0,
+                        "repoName": repo_name or "",
+                        "repoSlug": repo_slug or "",
+                        "drillable": bool(repo_slug or repo_name),
+                        "_imports": [str(x) for x in raw_imports if x],
+                    },
+                }
+            )
+
+        # Resolve ontology import edges
+        for n in nodes:
+            src = n["id"]
+            imports = n["properties"].pop("_imports", [])
+            for imp in imports:
+                target = iri_to_id.get(_norm_iri(imp)) or prefix_to_id.get(imp.lower())
+                if not target:
+                    tail = _norm_iri(imp).rsplit("/", 1)[-1].split(".")[0]
+                    target = prefix_to_id.get(tail)
+                if target and target != src:
+                    ek = (src, target, "owl:imports")
+                    if ek not in seen_edges:
+                        seen_edges.add(ek)
+                        edges.append(
+                            {
+                                "id": f"e-imp-{len(edges)}",
+                                "source": src,
+                                "target": target,
+                                "predicate": "owl:imports",
+                                "directed": True,
+                            }
+                        )
+
+        # Include Tier-4 repo/code-graph nodes linked to ontologies for direct drill-down
+        if include_repos:
+            repo_rows = db.run_read_cypher(
+                """
+                MATCH (r:LocalRepository)-[:HOSTS_ONTOLOGY]->(o:OntologyModule)
+                OPTIONAL MATCH (r)-[:HAS_CODE_GRAPH]->(g:CodeGraph)
+                WITH r, collect(DISTINCT o.id) AS ont_ids,
+                     count(DISTINCT g) AS graph_count,
+                     coalesce(sum(g.node_count), 0) AS total_nodes
+                RETURN r.id AS id, r.name AS name, coalesce(r.slug, r.name) AS slug,
+                       r.primary_language AS primary_language,
+                       ont_ids, graph_count, total_nodes
+                ORDER BY r.name
+                LIMIT 120
+                """
+            )
+            for rr in repo_rows:
+                rid = rr.get("id")
+                if not rid:
+                    continue
+                scene_rid = f"repo:{rr.get('slug') or rr.get('name')}"
+                t4_gid = _ensure_graph(4)
+                if scene_rid not in node_ids:
+                    node_ids.add(scene_rid)
+                    nodes.append(
+                        {
+                            "id": scene_rid,
+                            "label": rr.get("slug") or rr.get("name") or rid,
+                            "tier": 4,
+                            "graphId": t4_gid,
+                            "kind": "subgraph",
+                            "description": f"Repository code graph ({rr.get('graph_count', 0)} graphs, {rr.get('total_nodes', 0)} nodes)",
+                            "properties": {
+                                "repoName": rr.get("name") or "",
+                                "repoSlug": rr.get("slug") or rr.get("name") or "",
+                                "language": rr.get("primary_language") or "",
+                                "graphCount": rr.get("graph_count") or 0,
+                                "totalNodes": rr.get("total_nodes") or 0,
+                                "drillable": True,
+                                "isCodeGraph": True,
+                            },
+                        }
+                    )
+                for oid in rr.get("ont_ids") or []:
+                    if oid in node_ids:
+                        ek = (scene_rid, oid, "repograph:hostsOntology")
+                        if ek not in seen_edges:
+                            seen_edges.add(ek)
+                            edges.append(
+                                {
+                                    "id": f"e-host-{len(edges)}",
+                                    "source": scene_rid,
+                                    "target": oid,
+                                    "predicate": "repograph:hostsOntology",
+                                    "directed": True,
+                                }
+                            )
+
+        # Optional bounded ontology terms
+        if term_limit > 0 and node_ids:
+            term_rows = db.run_read_cypher(
+                """
+                MATCH (o:OntologyModule)-[:DEFINES_TERM]->(t:OntologyTerm)
+                RETURN o.id AS mod_id, t.iri AS iri, t.label AS label,
+                       t.kind AS kind, t.tier AS tier, t.definition AS definition
+                LIMIT $lim
+                """,
+                {"lim": term_limit},
+            )
+            for tr in term_rows:
+                mod_id = tr.get("mod_id")
+                t_iri = tr.get("iri")
+                if not mod_id or not t_iri or mod_id not in node_ids:
+                    continue
+                tid = f"term:{t_iri}"
+                if tid in node_ids:
+                    continue
+                t = _scene_tier(tr.get("tier"))
+                gid = _ensure_graph(t)
+                node_ids.add(tid)
+                nodes.append(
+                    {
+                        "id": tid,
+                        "label": tr.get("label") or t_iri.rsplit("#", 1)[-1],
+                        "tier": t,
+                        "graphId": gid,
+                        "uri": t_iri,
+                        "kind": "property" if "property" in str(tr.get("kind") or "") else "class",
+                        "description": tr.get("definition") or None,
+                    }
+                )
+                ek = (mod_id, tid, "rdfs:isDefinedBy")
+                if ek not in seen_edges:
+                    seen_edges.add(ek)
+                    edges.append(
+                        {
+                            "id": f"e-term-{len(edges)}",
+                            "source": mod_id,
+                            "target": tid,
+                            "predicate": "rdfs:isDefinedBy",
+                            "directed": True,
+                        }
+                    )
+
+        return {
+            "schemaVersion": "1.0.0",
+            "id": "repograph-bfo-stack",
+            "title": "Repograph BFO 4-Tier Ontology Stack",
+            "graphs": [graphs_map[k] for k in sorted(graphs_map)],
+            "nodes": nodes,
+            "edges": edges,
+        }
+
+    return _with_db(_query)
+
+
 routes = [
     Route("/api/status", api_status, methods=["GET"]),
     Route("/api/schema", api_schema, methods=["GET"]),
@@ -560,6 +813,7 @@ routes = [
     Route("/api/path", api_path, methods=["GET"]),
     Route("/api/ontologies/search", api_ontologies_search, methods=["GET"]),
     Route("/api/ontologies/graph", api_ontologies_graph, methods=["GET"]),
+    Route("/api/ontologies/scene", api_ontologies_scene, methods=["GET"]),
     Route("/api/ontologies/module/{id:path}", api_ontology_module, methods=["GET"]),
     Route("/api/ontologies", api_ontologies, methods=["GET"]),
     Route("/api/overview-graph", api_overview_graph, methods=["GET"]),

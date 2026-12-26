@@ -175,6 +175,7 @@ export function App() {
             initialState={hashState}
             onSyncHash={syncHash}
             onOpenRepo={openRepo}
+            onOpenGraph={openGraph}
           />
         ) : null}
         {activeTab === "schema" ? (

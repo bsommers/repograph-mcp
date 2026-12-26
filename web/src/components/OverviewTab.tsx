@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Card, MetricCard } from "framekit/react";
-import { api, type StatusResponse } from "../api";
+import { api, type GraphPayload, type OntologyGraphPayload, type StatusResponse } from "../api";
 import type { TabId } from "../urlState";
 
 export type { TabId };
@@ -17,17 +17,97 @@ function formatTime(iso: string | undefined): string {
   return d.toISOString().replace("T", " ").slice(0, 19) + "Z";
 }
 
+function MiniGraphPreview({
+  title,
+  nodes,
+  edges,
+  onClick,
+  tierColor = false,
+}: {
+  title: string;
+  nodes: Array<{ id: string; tier?: string | number | null }>;
+  edges: Array<{ source: string; target: string }>;
+  onClick: () => void;
+  tierColor?: boolean;
+}) {
+  const w = 320;
+  const h = 106;
+  const coords = new Map<string, { x: number; y: number }>();
+  const slice = nodes.slice(0, 90);
+  slice.forEach((n, i) => {
+    const angle = (2 * Math.PI * i) / Math.max(1, slice.length);
+    const ring = tierColor
+      ? ({ "1": 18, "2": 30, "3": 42, "4": 48 }[String(n.tier)] ?? 36)
+      : 16 + (i % 4) * 10.5;
+    coords.set(n.id, {
+      x: w / 2 + Math.cos(angle) * ring * 2.6,
+      y: h / 2 + Math.sin(angle) * ring * 0.86,
+    });
+  });
+  const dotColor = (tier?: string | number | null) => {
+    if (!tierColor) return "var(--or-accent)";
+    const t = String(tier);
+    if (t === "1") return "var(--or-accent)";
+    if (t === "2") return "var(--or-info)";
+    if (t === "3") return "var(--or-success)";
+    return "var(--or-warning)";
+  };
+  return (
+    <button type="button" className="overview-minimap-card" onClick={onClick}>
+      <div className="overview-minimap-head">
+        <span>{title}</span>
+        <span className="mono muted">
+          {nodes.length} nodes / {edges.length} edges →
+        </span>
+      </div>
+      <svg viewBox={`0 0 ${w} ${h}`} className="overview-minimap-svg" aria-hidden="true">
+        {edges.slice(0, 140).map((e, i) => {
+          const a = coords.get(e.source);
+          const b = coords.get(e.target);
+          if (!a || !b) return null;
+          return (
+            <line
+              key={i}
+              x1={a.x}
+              y1={a.y}
+              x2={b.x}
+              y2={b.y}
+              stroke="var(--or-border)"
+              strokeOpacity={0.45}
+              strokeWidth={0.7}
+            />
+          );
+        })}
+        {slice.map((n) => {
+          const p = coords.get(n.id);
+          if (!p) return null;
+          return <circle key={n.id} cx={p.x} cy={p.y} r={2.4} fill={dotColor(n.tier)} />;
+        })}
+      </svg>
+    </button>
+  );
+}
+
 export function OverviewTab({ onNavigate }: { onNavigate: (tab: TabId) => void }) {
   const [status, setStatus] = useState<StatusResponse | null>(null);
+  const [depPreview, setDepPreview] = useState<GraphPayload | null>(null);
+  const [ontPreview, setOntPreview] = useState<OntologyGraphPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = () => {
     setLoading(true);
     setError(null);
-    api
-      .status()
-      .then(setStatus)
+    Promise.all([
+      api.status(),
+      api.overviewGraph("mention", 90).catch(() => null),
+      api.ontologyGraph().catch(() => null),
+    ])
+      .then(([s, dp, op]) => {
+        setStatus(s);
+        setDepPreview(dp);
+        setOntPreview(op);
+      })
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));
   };
@@ -182,6 +262,22 @@ export function OverviewTab({ onNavigate }: { onNavigate: (tab: TabId) => void }
             </dd>
           </dl>
         </Card>
+      </div>
+
+      <div className="grid-2" style={{ marginBottom: 18 }}>
+        <MiniGraphPreview
+          title="Inter-Repo Dependency Mini-Map"
+          nodes={depPreview?.nodes ?? []}
+          edges={depPreview?.edges ?? []}
+          onClick={() => onNavigate("graph")}
+        />
+        <MiniGraphPreview
+          title="BFO 4-Tier Ontology Mini-Map"
+          nodes={ontPreview?.nodes ?? []}
+          edges={ontPreview?.edges ?? []}
+          tierColor
+          onClick={() => onNavigate("ontologies")}
+        />
       </div>
 
       <h2 style={{ margin: "0 0 10px", fontSize: "1.1rem" }}>Recent Poll Runs</h2>

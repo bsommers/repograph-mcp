@@ -45,6 +45,8 @@ export interface InteractiveGraphProps {
 
 const WIDTH = 960;
 const HEIGHT = 560;
+const MM_W = 196;
+const MM_H = 114;
 const LAYOUT_OPTIONS: Array<{ id: GraphLayoutId; label: string }> = [
   { id: "force", label: "Force" },
   { id: "tree-td", label: "Tree ↓" },
@@ -509,6 +511,9 @@ export function InteractiveGraph({
   const [viewport, setViewport] = useState({ x: 0, y: 0, scale: 1 });
   const [resetTick, setResetTick] = useState(0);
   const [sizeMode, setSizeMode] = useState<GraphSizeMode>("normal");
+  const [showMinimap, setShowMinimap] = useState(true);
+  const minimapRef = useRef<SVGSVGElement | null>(null);
+  const minimapDragRef = useRef(false);
 
   const isLarge = sizeMode === "large";
   const isMaximized = sizeMode === "browser";
@@ -928,6 +933,74 @@ export function InteractiveGraph({
 
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
+  // Mini-map world projection bounds fitted to all positioned nodes (+ cluster hulls)
+  const minimapProj = useMemo(() => {
+    if (positions.size === 0) return null;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of positions.values()) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    if (layout === "smart" && smartData) {
+      for (const h of smartData.hulls) {
+        if (h.x < minX) minX = h.x;
+        if (h.x + h.w > maxX) maxX = h.x + h.w;
+        if (h.y < minY) minY = h.y;
+        if (h.y + h.h > maxY) maxY = h.y + h.h;
+      }
+    }
+    const pad = 44;
+    const bw = Math.max(120, maxX - minX + pad * 2);
+    const bh = Math.max(90, maxY - minY + pad * 2);
+    const scale = Math.min(MM_W / bw, MM_H / bh);
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const toMmX = (wx: number) => (wx - cx) * scale + MM_W / 2;
+    const toMmY = (wy: number) => (wy - cy) * scale + MM_H / 2;
+    const toWorld = (mx: number, my: number) => ({
+      x: (mx - MM_W / 2) / scale + cx,
+      y: (my - MM_H / 2) / scale + cy,
+    });
+    // Current main canvas viewport rectangle in world coordinates
+    const vx0 = (0 - viewport.x) / viewport.scale;
+    const vy0 = (0 - viewport.y) / viewport.scale;
+    const vw = WIDTH / viewport.scale;
+    const vh = HEIGHT / viewport.scale;
+    return {
+      scale,
+      toMmX,
+      toMmY,
+      toWorld,
+      rect: {
+        x: toMmX(vx0),
+        y: toMmY(vy0),
+        w: vw * scale,
+        h: vh * scale,
+      },
+    };
+  }, [positions, layout, smartData, viewport]);
+
+  const panToMinimapEvent = useCallback(
+    (clientX: number, clientY: number) => {
+      if (!minimapRef.current || !minimapProj) return;
+      const rect = minimapRef.current.getBoundingClientRect();
+      const mx = ((clientX - rect.left) / Math.max(1, rect.width)) * MM_W;
+      const my = ((clientY - rect.top) / Math.max(1, rect.height)) * MM_H;
+      const world = minimapProj.toWorld(mx, my);
+      setViewport((prev) => ({
+        ...prev,
+        x: WIDTH / 2 - world.x * prev.scale,
+        y: HEIGHT / 2 - world.y * prev.scale,
+      }));
+    },
+    [minimapProj],
+  );
+
   const anyFullscreen = isMaximized || isOsFullscreen;
   const stageStyle = anyFullscreen
     ? { height: "100%", flex: "1 1 auto" }
@@ -991,6 +1064,15 @@ export function InteractiveGraph({
           >
             Unpin{pinnedIds.size > 0 ? ` (${pinnedIds.size})` : ""}
           </button>
+          <button
+            type="button"
+            className={`btn btn-sm${showMinimap ? " btn-primary" : ""}`}
+            aria-pressed={showMinimap}
+            onClick={() => setShowMinimap((v) => !v)}
+            title={showMinimap ? "Hide mini-map" : "Show mini-map"}
+          >
+            Map
+          </button>
 
           <div className="graph-pill-group" role="group" aria-label="Graph window size">
             <button
@@ -1043,6 +1125,7 @@ export function InteractiveGraph({
         </div>
       </div>
 
+      <div className="graph-stage-wrap" style={anyFullscreen ? { flex: "1 1 auto", minHeight: 0 } : undefined}>
       <svg
         ref={svgRef}
         className="graph-stage"
@@ -1229,6 +1312,104 @@ export function InteractiveGraph({
           ) : null}
         </g>
       </svg>
+
+      {showMinimap && minimapProj && nodes.length > 0 ? (
+        <div className="graph-minimap" role="region" aria-label="Graph mini-map">
+          <div className="graph-minimap-label">
+            <span>MINI-MAP</span>
+            <span className="mono">{Math.round(viewport.scale * 100)}%</span>
+          </div>
+          <svg
+            ref={minimapRef}
+            width={MM_W}
+            height={MM_H}
+            viewBox={`0 0 ${MM_W} ${MM_H}`}
+            className="graph-minimap-svg"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.stopPropagation();
+              minimapDragRef.current = true;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              panToMinimapEvent(e.clientX, e.clientY);
+            }}
+            onPointerMove={(e) => {
+              if (!minimapDragRef.current) return;
+              e.stopPropagation();
+              panToMinimapEvent(e.clientX, e.clientY);
+            }}
+            onPointerUp={(e) => {
+              if (!minimapDragRef.current) return;
+              minimapDragRef.current = false;
+              try {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+            }}
+          >
+            {layout === "smart" && smartData
+              ? smartData.hulls.map((h) => (
+                  <rect
+                    key={`mm-h-${h.key}`}
+                    x={minimapProj.toMmX(h.x)}
+                    y={minimapProj.toMmY(h.y)}
+                    width={Math.max(2, h.w * minimapProj.scale)}
+                    height={Math.max(2, h.h * minimapProj.scale)}
+                    rx={2}
+                    fill={h.color}
+                    fillOpacity={0.12}
+                    stroke={h.color}
+                    strokeOpacity={0.45}
+                    strokeWidth={0.8}
+                  />
+                ))
+              : null}
+            {edges.slice(0, 400).map((e, i) => {
+              const a = positions.get(e.source);
+              const b = positions.get(e.target);
+              if (!a || !b) return null;
+              return (
+                <line
+                  key={`mm-e-${i}`}
+                  x1={minimapProj.toMmX(a.x)}
+                  y1={minimapProj.toMmY(a.y)}
+                  x2={minimapProj.toMmX(b.x)}
+                  y2={minimapProj.toMmY(b.y)}
+                  stroke="var(--or-border)"
+                  strokeOpacity={0.45}
+                  strokeWidth={0.7}
+                />
+              );
+            })}
+            {nodes.map((n) => {
+              const p = positions.get(n.id);
+              if (!p) return null;
+              const isSel = selectedNodeId === n.id || hoveredNodeId === n.id;
+              return (
+                <circle
+                  key={`mm-n-${n.id}`}
+                  cx={minimapProj.toMmX(p.x)}
+                  cy={minimapProj.toMmY(p.y)}
+                  r={isSel ? 3.5 : 2.1}
+                  fill={isSel ? "var(--or-focus)" : nodeColor(n, clusterMode)}
+                />
+              );
+            })}
+            <rect
+              x={minimapProj.rect.x}
+              y={minimapProj.rect.y}
+              width={Math.max(8, minimapProj.rect.w)}
+              height={Math.max(6, minimapProj.rect.h)}
+              rx={2}
+              fill="var(--or-accent)"
+              fillOpacity={0.12}
+              stroke="var(--or-accent)"
+              strokeWidth={1.3}
+            />
+          </svg>
+        </div>
+      ) : null}
+      </div>
 
       <div className="graph-footer">
         <span className="graph-kbd-hints">

@@ -13,7 +13,7 @@ export interface HashState {
   status?: string;
   ev?: string;
   kind?: string;
-  view?: "table" | "graph";
+  view?: "table" | "graph" | "stack";
   src?: string;
   dst?: string;
   limit?: string;
@@ -39,7 +39,7 @@ export function readHashState(): HashState {
   else if (mode === "dependencies" || mode === "deps") out.mode = "deps";
 
   const view = sp.get("view");
-  if (view === "table" || view === "graph") out.view = view;
+  if (view === "table" || view === "graph" || view === "stack") out.view = view;
 
   const strKeys: Array<keyof HashState> = [
     "repo",
