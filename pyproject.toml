@@ -1,0 +1,40 @@
+[project]
+name = "repograph"
+version = "0.1.0"
+description = "Multi-graph repository registry, code-map poller, BFO-4-tier ontology linker, and MCP server backed by Neo4j."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "neo4j>=5.25",
+    "mcp>=1.6",
+    "rdflib>=7.0",
+    "pydantic>=2.0",
+    "uvicorn>=0.30",
+    "starlette>=0.38",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+repograph = "repograph.cli:main"
+repograph-mcp = "repograph.mcp_server.server:main"
+ontology-mcp = "repograph.mcp_server.ontology_server:main"
+repograph-web = "repograph.web_server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/repograph"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,15 @@
+[Unit]
+Description=Repograph Multi-Graph Registry MCP Server (127.0.0.1:8797)
+After=network.target repograph-db.service
+Wants=repograph-db.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/bill/src/repograph
+ExecStart=/home/bill/.local/bin/uv --directory /home/bill/src/repograph run repograph-mcp --transport streamable-http --host 127.0.0.1 --port 8797
+Restart=on-failure
+RestartSec=5
+Environment=REPOGRAPH_NEO4J_URI=bolt://127.0.0.1:7688
+
+[Install]
+WantedBy=default.target

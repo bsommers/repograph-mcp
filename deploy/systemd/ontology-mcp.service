@@ -1,0 +1,15 @@
+[Unit]
+Description=BFO 4-Tier Read-Only Ontology MCP Server (127.0.0.1:8798)
+After=network.target repograph-db.service
+Wants=repograph-db.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/bill/src/repograph
+ExecStart=/home/bill/.local/bin/uv --directory /home/bill/src/repograph run ontology-mcp --transport streamable-http --host 127.0.0.1 --port 8798
+Restart=on-failure
+RestartSec=5
+Environment=REPOGRAPH_NEO4J_URI=bolt://127.0.0.1:7688
+
+[Install]
+WantedBy=default.target

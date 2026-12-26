@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from repograph.config import get_settings
+from repograph.db.client import GraphDBClient
+from repograph.ontology.exporter import export_tier4_turtle
+from repograph.poller import run_poll
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="repograph",
+        description="Multi-graph repository registry, poller, ontology linker, and MCP servers.",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("init-db", help="Create Neo4j constraints, indexes, and mapping-tool nodes.")
+
+    p_poll = sub.add_parser("poll", help="Run incremental zero-LLM repository & code-map polling.")
+    p_poll.add_argument("--force", action="store_true", help="Re-map even unchanged repositories.")
+    p_poll.add_argument(
+        "--run-graphify",
+        action="store_true",
+        help="Invoke `graphify update --no-cluster` (AST-only, no LLM) for repos lacking graph.json.",
+    )
+    p_poll.add_argument("--roots", nargs="*", help="Override scan root directories.")
+    p_poll.add_argument("--max-repos", type=int, default=None)
+    p_poll.add_argument("--no-ontologies", action="store_true")
+
+    sub.add_parser("status", help="Show registry totals and recent poll runs.")
+    sub.add_parser("schema", help="Print Neo4j schema summary.")
+
+    p_exp = sub.add_parser("export-ttl", help="Export Tier-4 Turtle graph aligned with reco/cmap.")
+    p_exp.add_argument("--out", default=None)
+
+    p_serve = sub.add_parser("serve", help="Run repograph or ontology MCP server.")
+    p_serve.add_argument("surface", choices=("repograph", "ontology"), default="repograph", nargs="?")
+    p_serve.add_argument("--transport", choices=("stdio", "streamable-http", "sse"), default="streamable-http")
+    p_serve.add_argument("--host", default="127.0.0.1")
+    p_serve.add_argument("--port", type=int, default=None)
+
+    args = parser.parse_args()
+    settings = get_settings()
+
+    if args.cmd == "init-db":
+        with GraphDBClient(settings) as db:
+            print(json.dumps(db.init_schema(), indent=2))
+    elif args.cmd == "poll":
+        roots = [Path(r).expanduser().resolve() for r in args.roots] if args.roots else None
+        res = run_poll(
+            settings,
+            force=args.force,
+            run_graphify=args.run_graphify,
+            roots=roots,
+            max_repos=args.max_repos,
+            include_ontologies=not args.no_ontologies,
+        )
+        print(json.dumps(res, indent=2))
+    elif args.cmd == "status":
+        with GraphDBClient(settings) as db:
+            print(json.dumps(db.get_refresh_status(), indent=2, default=str))
+    elif args.cmd == "schema":
+        with GraphDBClient(settings) as db:
+            print(json.dumps(db.get_db_schema(), indent=2, default=str))
+    elif args.cmd == "export-ttl":
+        out = Path(args.out).expanduser().resolve() if args.out else settings.default_ttl_export
+        with GraphDBClient(settings) as db:
+            snap = db.export_rdf_snapshot()
+        saved = export_tier4_turtle(snap, out)
+        print(json.dumps({"exported": str(saved), "repos": len(snap["local_repos"]), "graphs": len(snap["graphs"])}, indent=2))
+    elif args.cmd == "serve":
+        if args.surface == "ontology":
+            from repograph.mcp_server.ontology_server import create_ontology_server
+
+            port = args.port or 8798
+            s = create_ontology_server()
+            s.run(transport=args.transport, host=args.host, port=port) if args.transport != "stdio" else s.run(transport="stdio")
+        else:
+            from repograph.mcp_server.server import create_server
+
+            port = args.port or settings.mcp_port
+            s = create_server()
+            s.run(transport=args.transport, host=args.host, port=port) if args.transport != "stdio" else s.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

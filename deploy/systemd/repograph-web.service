@@ -1,0 +1,15 @@
+[Unit]
+Description=Repograph Web UI & Read-Only API Server (127.0.0.1:8799)
+After=network.target repograph-db.service
+Wants=repograph-db.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/bill/src/repograph
+ExecStart=/home/bill/.local/bin/uv --directory /home/bill/src/repograph run python -m repograph.web_server --host 127.0.0.1 --port 8799
+Restart=on-failure
+RestartSec=5
+Environment=REPOGRAPH_NEO4J_URI=bolt://127.0.0.1:7688
+
+[Install]
+WantedBy=default.target
