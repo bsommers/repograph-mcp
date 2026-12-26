@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import signal
 import sqlite3
 import subprocess
 from datetime import datetime, timezone
@@ -13,26 +15,66 @@ def _node_uid(repo_id: str, tool: str, raw_id: str) -> str:
     return f"urn:repograph:node:{tool}:{repo_id}:{raw_id}"
 
 
+def _run_graphify_with_timeouts(
+    repo_path: Path,
+    soft_timeout_s: int,
+    hard_timeout_s: int,
+) -> bool:
+    """Run deterministic AST-only `graphify update --no-cluster` with soft (SIGTERM) and hard (SIGKILL) caps.
+
+    Returns True if the subprocess timed out.
+    """
+    hard_s = max(hard_timeout_s, soft_timeout_s)
+    grace_s = max(1, hard_s - soft_timeout_s)
+    try:
+        proc = subprocess.Popen(
+            ["graphify", "update", str(repo_path), "--no-cluster"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        return False
+
+    try:
+        proc.wait(timeout=soft_timeout_s)
+        return False
+    except subprocess.TimeoutExpired:
+        # Soft timeout reached: ask the process group to exit gracefully.
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=grace_s)
+            return True
+        except subprocess.TimeoutExpired:
+            # Hard timeout reached: force-kill the process group.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            return True
+
+
 def _load_graphify(
     repo_path: Path,
     repo_id: str,
     run_graphify: bool,
     max_nodes: int,
     max_edges: int,
+    soft_timeout_s: int,
+    hard_timeout_s: int,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]] | None:
     graph_file = repo_path / "graphify-out" / "graph.json"
+    timed_out = False
     if run_graphify and not graph_file.is_file() and shutil.which("graphify"):
-        try:
-            # Deterministic AST-only update: zero LLM tokens.
-            subprocess.run(
-                ["graphify", "update", str(repo_path), "--no-cluster"],
-                capture_output=True,
-                text=True,
-                timeout=90,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        # Deterministic AST-only update: zero LLM tokens.
+        timed_out = _run_graphify_with_timeouts(repo_path, soft_timeout_s, hard_timeout_s)
     if not graph_file.is_file():
         return None
     try:
@@ -41,6 +83,8 @@ def _load_graphify(
         return None
     raw_nodes = data.get("nodes") or []
     raw_links = data.get("links") or data.get("edges") or []
+    raw_node_count = len(raw_nodes)
+    raw_edge_count = len(raw_links)
     nodes: list[dict[str, Any]] = []
     valid_ids: set[str] = set()
     for nd in raw_nodes[:max_nodes]:
@@ -72,7 +116,19 @@ def _load_graphify(
                 "weight": float(ed.get("weight", 1.0) or 1.0),
             }
         )
-    return nodes, edges, {"source_path": str(graph_file), "updated_at": datetime.now(timezone.utc).isoformat()}
+    truncated = raw_node_count > max_nodes or raw_edge_count > max_edges
+    return (
+        nodes,
+        edges,
+        {
+            "source_path": str(graph_file),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "raw_node_count": raw_node_count,
+            "raw_edge_count": raw_edge_count,
+            "truncated": truncated,
+            "timed_out": timed_out,
+        },
+    )
 
 
 def _load_codegraph(
@@ -91,12 +147,15 @@ def _load_codegraph(
         return None
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
+    raw_node_count = 0
+    raw_edge_count = 0
     try:
         tables = {
             r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         }
         node_table = "nodes" if "nodes" in tables else ("symbols" if "symbols" in tables else None)
         if node_table:
+            raw_node_count = int(conn.execute(f"SELECT COUNT(*) FROM `{node_table}`").fetchone()[0])
             cols = {r[1] for r in conn.execute(f"PRAGMA table_info({node_table})").fetchall()}
             id_col = "id" if "id" in cols else next(iter(cols))
             label_col = next((c for c in ("name", "label", "symbol", "qualified_name") if c in cols), id_col)
@@ -120,6 +179,7 @@ def _load_codegraph(
                 )
             edge_table = "edges" if "edges" in tables else ("relations" if "relations" in tables else None)
             if edge_table:
+                raw_edge_count = int(conn.execute(f"SELECT COUNT(*) FROM `{edge_table}`").fetchone()[0])
                 ecols = {r[1] for r in conn.execute(f"PRAGMA table_info({edge_table})").fetchall()}
                 scol = next((c for c in ("source", "source_id", "from_id", "caller_id") if c in ecols), None)
                 tcol = next((c for c in ("target", "target_id", "to_id", "callee_id") if c in ecols), None)
@@ -142,7 +202,19 @@ def _load_codegraph(
         return None
     finally:
         conn.close()
-    return nodes, edges, {"source_path": str(db_file), "updated_at": datetime.now(timezone.utc).isoformat()}
+    truncated = raw_node_count > max_nodes or raw_edge_count > max_edges
+    return (
+        nodes,
+        edges,
+        {
+            "source_path": str(db_file),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "raw_node_count": raw_node_count,
+            "raw_edge_count": raw_edge_count,
+            "truncated": truncated,
+            "timed_out": False,
+        },
+    )
 
 
 def _load_gitnexus_marker(repo_path: Path, repo_id: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]] | None:
@@ -158,21 +230,42 @@ def _load_gitnexus_marker(repo_path: Path, repo_id: str) -> tuple[list[dict[str,
             "community": "",
         }
     ]
-    return nodes, [], {"source_path": str(gn_dir), "updated_at": datetime.now(timezone.utc).isoformat()}
+    return (
+        nodes,
+        [],
+        {
+            "source_path": str(gn_dir),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "raw_node_count": 1,
+            "raw_edge_count": 0,
+            "truncated": False,
+            "timed_out": False,
+        },
+    )
 
 
 def extract_code_maps(
     repo: dict[str, Any],
     run_graphify: bool = False,
-    max_nodes: int = 1500,
-    max_edges: int = 4000,
+    max_nodes: int = 50000,
+    max_edges: int = 150000,
+    soft_timeout_s: int = 300,
+    hard_timeout_s: int = 600,
 ) -> dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]]:
     """Extract all available deterministic code maps for a single repository."""
     repo_path = Path(repo["abs_path"])
     repo_id = repo["local_id"]
     results: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]] = {}
 
-    gf = _load_graphify(repo_path, repo_id, run_graphify, max_nodes, max_edges)
+    gf = _load_graphify(
+        repo_path,
+        repo_id,
+        run_graphify,
+        max_nodes,
+        max_edges,
+        soft_timeout_s,
+        hard_timeout_s,
+    )
     if gf is not None:
         results["graphify"] = gf
 

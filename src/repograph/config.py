@@ -33,10 +33,22 @@ class Settings:
         ).expanduser().resolve()
     )
     max_graph_nodes_per_tool: int = field(
-        default_factory=lambda: int(os.environ.get("REPOGRAPH_MAX_NODES", "1500"))
+        default_factory=lambda: int(os.environ.get("REPOGRAPH_MAX_NODES", "50000"))
     )
     max_graph_edges_per_tool: int = field(
-        default_factory=lambda: int(os.environ.get("REPOGRAPH_MAX_EDGES", "4000"))
+        default_factory=lambda: int(os.environ.get("REPOGRAPH_MAX_EDGES", "150000"))
+    )
+    codemap_soft_timeout_s: int = field(
+        default_factory=lambda: int(os.environ.get("REPOGRAPH_CODEMAP_SOFT_TIMEOUT_S", "300"))
+    )
+    codemap_hard_timeout_s: int = field(
+        default_factory=lambda: int(os.environ.get("REPOGRAPH_CODEMAP_HARD_TIMEOUT_S", "600"))
+    )
+    codemap_workers: int = field(
+        default_factory=lambda: max(1, int(os.environ.get("REPOGRAPH_CODEMAP_WORKERS", "5")))
+    )
+    lookback_multiplier: float = field(
+        default_factory=lambda: float(os.environ.get("REPOGRAPH_LOOKBACK_MULTIPLIER", "1.5"))
     )
     mcp_host: str = field(default_factory=lambda: os.environ.get("REPOGRAPH_MCP_HOST", "127.0.0.1"))
     mcp_port: int = field(default_factory=lambda: int(os.environ.get("REPOGRAPH_MCP_PORT", "8797")))

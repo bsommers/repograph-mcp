@@ -232,6 +232,10 @@ class GraphDBClient:
                     g.tool = $tool,
                     g.node_count = $node_count,
                     g.edge_count = $edge_count,
+                    g.raw_node_count = $raw_node_count,
+                    g.raw_edge_count = $raw_edge_count,
+                    g.truncated = $truncated,
+                    g.timed_out = $timed_out,
                     g.source_path = $source_path,
                     g.updated_at = $updated_at,
                     g.llm_tokens_used = 0
@@ -245,6 +249,10 @@ class GraphDBClient:
                 tool=tool,
                 node_count=len(nodes),
                 edge_count=len(edges),
+                raw_node_count=int(metadata.get("raw_node_count", len(nodes))),
+                raw_edge_count=int(metadata.get("raw_edge_count", len(edges))),
+                truncated=bool(metadata.get("truncated", False)),
+                timed_out=bool(metadata.get("timed_out", False)),
                 source_path=metadata.get("source_path", ""),
                 updated_at=metadata.get("updated_at", ""),
             ).consume()

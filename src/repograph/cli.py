@@ -28,6 +28,18 @@ def main() -> None:
     )
     p_poll.add_argument("--roots", nargs="*", help="Override scan root directories.")
     p_poll.add_argument("--max-repos", type=int, default=None)
+    p_poll.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help="Number of parallel codemappers (default: REPOGRAPH_CODEMAP_WORKERS or 5).",
+    )
+    p_poll.add_argument(
+        "--lookback-hours",
+        type=float,
+        default=None,
+        help="Base lookback window in hours; effective cutoff is 1.5x this window.",
+    )
     p_poll.add_argument("--no-ontologies", action="store_true")
 
     sub.add_parser("status", help="Show registry totals and recent poll runs.")
@@ -57,6 +69,8 @@ def main() -> None:
             roots=roots,
             max_repos=args.max_repos,
             include_ontologies=not args.no_ontologies,
+            workers=args.workers,
+            lookback_hours=args.lookback_hours,
         )
         print(json.dumps(res, indent=2))
     elif args.cmd == "status":
