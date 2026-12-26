@@ -9,6 +9,10 @@ from mcp.server.mcpserver import MCPServer
 
 from repograph.config import get_settings
 from repograph.db.client import GraphDBClient
+from repograph.ontology.governance import (
+    diff_ontology_version as _diff_ontology_version,
+    validate_ontology_patch as _validate_ontology_patch,
+)
 
 UPDATE_ROADMAP_SUMMARY = {
     "status": "read-only (mutation deferred to roadmap)",
@@ -128,6 +132,37 @@ def create_ontology_server() -> MCPServer:
     def get_update_roadmap() -> str:
         """Describe the deferred, governed design for future ontology updates via MCP."""
         return _dumps(UPDATE_ROADMAP_SUMMARY)
+
+    @mcp.tool()
+    def validate_ontology_patch(
+        patch_turtle: str,
+        module_id: str | None = None,
+        declared_tier: int | None = None,
+    ) -> str:
+        """Read-only dry-run validation of a proposed Turtle ontology patch (parse, tier direction, label/def hygiene)."""
+        return _dumps(
+            _validate_ontology_patch(
+                patch_turtle,
+                module_id=module_id,
+                declared_tier=declared_tier,
+            )
+        )
+
+    @mcp.tool()
+    def diff_ontology_version(
+        module_file: str,
+        base_ref: str = "HEAD~1",
+        head_ref: str = "HEAD",
+    ) -> str:
+        """Read-only git diff of an ontology module file inside ~/src/ontology."""
+        return _dumps(
+            _diff_ontology_version(
+                get_settings().ontology_root,
+                module_file,
+                base_ref=base_ref,
+                head_ref=head_ref,
+            )
+        )
 
     return mcp
 

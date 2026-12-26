@@ -48,6 +48,19 @@ def main() -> None:
     p_exp = sub.add_parser("export-ttl", help="Export Tier-4 Turtle graph aligned with reco/cmap.")
     p_exp.add_argument("--out", default=None)
 
+    p_ont = sub.add_parser("ontology", help="Governed ontology validation and draft proposal helpers.")
+    ont_sub = p_ont.add_subparsers(dest="ont_cmd", required=True)
+    p_ont_val = ont_sub.add_parser("validate", help="Dry-run validate a Turtle patch file.")
+    p_ont_val.add_argument("patch_file")
+    p_ont_val.add_argument("--module-id", default=None)
+    p_ont_val.add_argument("--tier", type=int, default=None)
+    p_ont_prop = ont_sub.add_parser("propose", help="Create a draft ontology proposal artifact (no repo mutation).")
+    p_ont_prop.add_argument("patch_file")
+    p_ont_prop.add_argument("--module-id", required=True)
+    p_ont_prop.add_argument("--rationale", required=True)
+    p_ont_prop.add_argument("--tier", type=int, default=3)
+    p_ont_prop.add_argument("--out-dir", default="/home/bill/src/repograph/data/proposals")
+
     p_serve = sub.add_parser("serve", help="Run repograph or ontology MCP server.")
     p_serve.add_argument("surface", choices=("repograph", "ontology"), default="repograph", nargs="?")
     p_serve.add_argument("--transport", choices=("stdio", "streamable-http", "sse"), default="streamable-http")
@@ -85,6 +98,24 @@ def main() -> None:
             snap = db.export_rdf_snapshot()
         saved = export_tier4_turtle(snap, out)
         print(json.dumps({"exported": str(saved), "repos": len(snap["local_repos"]), "graphs": len(snap["graphs"])}, indent=2))
+    elif args.cmd == "ontology":
+        from repograph.ontology.governance import create_ontology_proposal, validate_ontology_patch
+
+        patch_path = Path(args.patch_file).expanduser().resolve()
+        patch_text = patch_path.read_text(encoding="utf-8")
+        if args.ont_cmd == "validate":
+            res = validate_ontology_patch(patch_text, module_id=args.module_id, declared_tier=args.tier)
+            print(json.dumps(res, indent=2))
+        elif args.ont_cmd == "propose":
+            res = create_ontology_proposal(
+                module_id=args.module_id,
+                patch_turtle=patch_text,
+                rationale=args.rationale,
+                out_dir=Path(args.out_dir).expanduser().resolve(),
+                tier=args.tier,
+                source_file=str(patch_path),
+            )
+            print(json.dumps(res, indent=2))
     elif args.cmd == "serve":
         if args.surface == "ontology":
             from repograph.mcp_server.ontology_server import create_ontology_server

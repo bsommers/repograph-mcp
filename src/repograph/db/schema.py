@@ -53,6 +53,13 @@ MAPPING_TOOLS: list[dict[str, str]] = [
         "description": "Detects local `.gitnexus/` code-intelligence indexes.",
     },
     {
+        "id": "cmap:scip",
+        "name": "scip",
+        "kind": "scip-symbol-graph",
+        "llm_required": "false",
+        "description": "Decodes compiler-grade SCIP protobuf/JSON symbol indexes (`*.scip`, `*.scip.json`).",
+    },
+    {
         "id": "cmap:manifestScanner",
         "name": "manifest",
         "kind": "dependency-evidence-scanner",

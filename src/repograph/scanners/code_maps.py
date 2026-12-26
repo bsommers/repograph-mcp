@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from repograph.scanners.scip import load_scip
+
 
 def _node_uid(repo_id: str, tool: str, raw_id: str) -> str:
     return f"urn:repograph:node:{tool}:{repo_id}:{raw_id}"
@@ -276,5 +278,9 @@ def extract_code_maps(
     gn = _load_gitnexus_marker(repo_path, repo_id)
     if gn is not None:
         results["gitnexus"] = gn
+
+    sc = load_scip(repo_path, repo_id, max_nodes=max_nodes, max_edges=max_edges)
+    if sc is not None:
+        results["scip"] = sc
 
     return results
