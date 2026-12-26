@@ -94,6 +94,17 @@ export interface GraphNodeData {
   tool?: string;
   file_path?: string;
   community?: string | number | null;
+  tier?: string | number | null;
+  prefix?: string;
+  iri?: string;
+  publication_status?: string;
+  term_count?: number;
+  repo_name?: string | null;
+  repo_slug?: string | null;
+  repo_id?: string | null;
+  definition?: string | null;
+  imports?: string[];
+  group?: string;
 }
 
 export interface GraphEdgeData {
@@ -102,8 +113,55 @@ export interface GraphEdgeData {
   kind?: string;
   tool?: string;
   evidence_level?: string;
+  level_rank?: number;
   weight?: number;
   file_path?: string;
+  label?: string;
+}
+
+export interface OntologyGraphPayload {
+  nodes: GraphNodeData[];
+  edges: GraphEdgeData[];
+  repo_links: Array<{
+    ontology_id: string;
+    repo_id: string | null;
+    repo_name: string | null;
+    repo_slug: string | null;
+  }>;
+}
+
+export interface OntologyModuleRef {
+  id: string;
+  prefix: string;
+  label: string;
+  tier: string;
+}
+
+export interface OntologyModuleDetail {
+  module: {
+    id: string;
+    iri: string;
+    prefix: string;
+    tier: string;
+    label: string;
+    definition: string | null;
+    publication_status: string;
+    term_count: number;
+    repo_name: string | null;
+    file_path: string | null;
+    imports: string[];
+    updated_at: string | null;
+  };
+  repo: { id: string | null; name: string | null; slug: string | null } | null;
+  terms: Array<{
+    iri: string;
+    label: string;
+    kind: string;
+    tier: string | number;
+    definition: string | null;
+  }>;
+  imported_modules: OntologyModuleRef[];
+  imported_by: OntologyModuleRef[];
 }
 
 export interface GraphPayload {
@@ -184,6 +242,10 @@ export const api = {
     fetchJson<ShortestPathResponse>(`/api/path${qs({ source, target })}`),
   ontologies: (tier?: string, status?: string) =>
     fetchJson<{ items: OntologyModule[] }>(`/api/ontologies${qs({ tier, status })}`),
+  ontologyGraph: (tier?: string, status?: string) =>
+    fetchJson<OntologyGraphPayload>(`/api/ontologies/graph${qs({ tier, status })}`),
+  ontologyModule: (id: string) =>
+    fetchJson<OntologyModuleDetail>(`/api/ontologies/module/${encodeURIComponent(id)}`),
   searchOntologies: (q: string, tier?: string, kind?: string, limit = 80) =>
     fetchJson<{ items: OntologyTerm[] }>(`/api/ontologies/search${qs({ q, tier, kind, limit })}`),
   cypher: (cypher: string, params: Record<string, unknown> = {}) =>

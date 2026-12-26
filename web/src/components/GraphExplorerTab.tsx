@@ -1,60 +1,85 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, type GraphNodeData, type GraphPayload, type ShortestPathResponse } from "../api";
+import {
+  api,
+  type GraphEdgeData,
+  type GraphNodeData,
+  type GraphPayload,
+  type RepoListItem,
+  type ShortestPathResponse,
+} from "../api";
+import type { GraphLayoutId, HashState } from "../urlState";
+import { InteractiveGraph } from "./InteractiveGraph";
 
-interface PositionedNode extends GraphNodeData {
-  x: number;
-  y: number;
+interface GraphExplorerTabProps {
+  initialState: HashState;
+  onSyncHash: (patch: Partial<Record<keyof HashState, string | null | undefined>>, replace?: boolean) => void;
+  onOpenRepo: (repoName: string) => void;
 }
 
-const WIDTH = 960;
-const HEIGHT = 520;
+export function GraphExplorerTab({ initialState, onSyncHash, onOpenRepo }: GraphExplorerTabProps) {
+  const [mode, setMode] = useState<"deps" | "code">(
+    initialState.mode ?? (initialState.repo ? "code" : "deps"),
+  );
+  const [evidenceLevel, setEvidenceLevel] = useState(initialState.ev ?? "mention");
+  const [repoInput, setRepoInput] = useState(initialState.repo ?? "");
+  const [tool, setTool] = useState(initialState.tool ?? "all");
+  const [layout, setLayout] = useState<GraphLayoutId>(
+    initialState.layout ?? ((initialState.mode ?? (initialState.repo ? "code" : "deps")) === "code" ? "smart" : "force"),
+  );
+  const [kindFilter, setKindFilter] = useState(initialState.kind ?? "");
+  const [searchFilter, setSearchFilter] = useState(initialState.q ?? "");
+  const [limit, setLimit] = useState(Number(initialState.limit) || (mode === "code" ? 120 : 160));
 
-function layoutNodes(nodes: GraphNodeData[]): PositionedNode[] {
-  const count = nodes.length;
-  if (count === 0) return [];
-  const cx = WIDTH / 2;
-  const cy = HEIGHT / 2;
-  if (count === 1) {
-    return [{ ...nodes[0]!, x: cx, y: cy }];
-  }
-  const rx = Math.min(390, 120 + count * 9);
-  const ry = Math.min(205, 90 + count * 5);
-  return nodes.map((n, i) => {
-    const ring = count > 28 && i % 2 === 1 ? 0.62 : 1;
-    const angle = (2 * Math.PI * i) / count - Math.PI / 2;
-    return {
-      ...n,
-      x: cx + Math.cos(angle) * rx * ring,
-      y: cy + Math.sin(angle) * ry * ring,
-    };
-  });
-}
-
-export function GraphExplorerTab({ initialRepo }: { initialRepo?: string | null }) {
-  const [mode, setMode] = useState<"deps" | "code">(initialRepo ? "code" : "deps");
-  const [evidenceLevel, setEvidenceLevel] = useState("mention");
-  const [repoInput, setRepoInput] = useState(initialRepo ?? "");
-  const [tool, setTool] = useState("all");
+  const [repos, setRepos] = useState<RepoListItem[]>([]);
   const [graph, setGraph] = useState<GraphPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedNode, setSelectedNode] = useState<GraphNodeData | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<{ edge: GraphEdgeData; index: number } | null>(null);
+  const [copied, setCopied] = useState(false);
 
-  const [pathSource, setPathSource] = useState("");
-  const [pathTarget, setPathTarget] = useState("");
+  const [pathSource, setPathSource] = useState(initialState.src ?? "");
+  const [pathTarget, setPathTarget] = useState(initialState.dst ?? "");
   const [pathResult, setPathResult] = useState<ShortestPathResponse | null>(null);
   const [pathLoading, setPathLoading] = useState(false);
 
-  const loadGraph = () => {
+  // Keep synced when navigating via hash / cross-tab links
+  useEffect(() => {
+    if (initialState.mode && initialState.mode !== mode) setMode(initialState.mode);
+    if (initialState.repo !== undefined && initialState.repo !== repoInput) setRepoInput(initialState.repo);
+    if (initialState.tool && initialState.tool !== tool) setTool(initialState.tool);
+    if (initialState.ev && initialState.ev !== evidenceLevel) setEvidenceLevel(initialState.ev);
+    if (initialState.layout && initialState.layout !== layout) setLayout(initialState.layout);
+    if (initialState.src !== undefined && initialState.src !== pathSource) setPathSource(initialState.src);
+    if (initialState.dst !== undefined && initialState.dst !== pathTarget) setPathTarget(initialState.dst);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialState.mode, initialState.repo, initialState.tool, initialState.ev, initialState.layout, initialState.src, initialState.dst]);
+
+  // Load repo list for autocomplete selector
+  useEffect(() => {
+    api
+      .repos({ limit: 400 })
+      .then((res) => setRepos(res.items))
+      .catch(() => {
+        // non-fatal
+      });
+  }, []);
+
+  const loadGraph = (overrideMode?: "deps" | "code", overrideRepo?: string, overrideTool?: string) => {
+    const m = overrideMode ?? mode;
+    const r = (overrideRepo ?? repoInput).trim();
+    const t = overrideTool ?? tool;
     setLoading(true);
     setError(null);
     setSelectedNode(null);
+    setSelectedEdge(null);
+    const safeLimit = Math.max(20, Math.min(400, Number(limit) || 120));
     const req =
-      mode === "deps"
-        ? api.overviewGraph(evidenceLevel, 160)
-        : repoInput.trim()
-          ? api.repoGraph(repoInput.trim(), tool, 90)
-          : Promise.reject(new Error("Enter a repository name or slug for code-map mode."));
+      m === "deps"
+        ? api.overviewGraph(evidenceLevel, safeLimit)
+        : r
+          ? api.repoGraph(r, t, safeLimit)
+          : Promise.reject(new Error("Select or enter a repository name/slug for code-map mode."));
     req
       .then((res) => {
         if (res.error) throw new Error(res.error);
@@ -68,36 +93,97 @@ export function GraphExplorerTab({ initialRepo }: { initialRepo?: string | null 
   };
 
   useEffect(() => {
-    if (initialRepo) {
-      setMode("code");
-      setRepoInput(initialRepo);
-    }
-  }, [initialRepo]);
+    onSyncHash(
+      {
+        tab: "graph",
+        mode,
+        repo: mode === "code" ? repoInput.trim() || null : null,
+        tool: mode === "code" && tool !== "all" ? tool : null,
+        ev: mode === "deps" && evidenceLevel !== "mention" ? evidenceLevel : null,
+        layout,
+        kind: kindFilter || null,
+        q: searchFilter.trim() || null,
+        limit: String(limit),
+      },
+      true,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, repoInput, tool, evidenceLevel, layout, kindFilter, searchFilter, limit]);
 
   useEffect(() => {
     if (mode === "deps" || repoInput.trim()) {
       loadGraph();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, evidenceLevel, tool]);
+  }, [mode, evidenceLevel, tool, limit]);
 
-  const positioned = useMemo(() => layoutNodes(graph?.nodes ?? []), [graph]);
-  const posMap = useMemo(() => {
-    const m = new Map<string, PositionedNode>();
-    for (const n of positioned) m.set(n.id, n);
+  const availableKinds = useMemo(() => {
+    const set = new Set<string>();
+    for (const n of graph?.nodes ?? []) {
+      if (n.kind) set.add(n.kind);
+    }
+    return Array.from(set).sort();
+  }, [graph]);
+
+  const filteredGraph = useMemo(() => {
+    const rawNodes = graph?.nodes ?? [];
+    const rawEdges = graph?.edges ?? [];
+    const q = searchFilter.trim().toLowerCase();
+    const nodes = rawNodes.filter((n) => {
+      if (kindFilter && n.kind !== kindFilter) return false;
+      if (q) {
+        const hay = `${n.label} ${n.id} ${n.file_path ?? ""} ${n.kind ?? ""} ${n.tool ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const ids = new Set(nodes.map((n) => n.id));
+    const edges = rawEdges.filter((e) => ids.has(e.source) && ids.has(e.target));
+    return { nodes, edges };
+  }, [graph, kindFilter, searchFilter]);
+
+  const nodeLabelMap = useMemo(() => {
+    const m = new Map<string, GraphNodeData>();
+    for (const n of filteredGraph.nodes) m.set(n.id, n);
     return m;
-  }, [positioned]);
+  }, [filteredGraph.nodes]);
 
-  const runPath = (e: React.FormEvent) => {
-    e.preventDefault();
+  const runPath = (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!pathSource.trim() || !pathTarget.trim()) return;
     setPathLoading(true);
     setPathResult(null);
+    onSyncHash({ src: pathSource.trim(), dst: pathTarget.trim() }, true);
     api
       .shortestPath(pathSource.trim(), pathTarget.trim())
       .then(setPathResult)
       .catch((err: Error) => setError(err.message))
       .finally(() => setPathLoading(false));
+  };
+
+  const switchToCodeMap = (repoName: string, targetTool = "all") => {
+    setMode("code");
+    setRepoInput(repoName);
+    setTool(targetTool);
+    setKindFilter("");
+    setSearchFilter("");
+    setLayout("smart");
+    onSyncHash({ tab: "graph", mode: "code", repo: repoName, tool: targetTool, layout: "smart" });
+    loadGraph("code", repoName, targetTool);
+  };
+
+  const copyLink = () => {
+    navigator.clipboard?.writeText(window.location.href).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }).catch(() => {
+      // ignore clipboard errors
+    });
+  };
+
+  const repoGuess = (n: GraphNodeData): string => {
+    if (mode === "deps") return n.label || n.id;
+    return repoInput.trim() || n.repo_name || n.label;
   };
 
   return (
@@ -106,27 +192,39 @@ export function GraphExplorerTab({ initialRepo }: { initialRepo?: string | null 
         <h1 id="graph-heading" className="section-title" tabIndex={-1}>
           Graph Explorer
         </h1>
-        <span className="muted">
-          {graph ? `${graph.nodes.length} nodes / ${graph.edges.length} edges` : "Interactive SVG view"}
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="muted">
+            {graph
+              ? `${filteredGraph.nodes.length}/${graph.nodes.length} nodes • ${filteredGraph.edges.length} edges`
+              : "Interactive graph canvas"}
+          </span>
+          <button type="button" className="btn btn-sm" onClick={copyLink}>
+            {copied ? "Copied link" : "Copy Link"}
+          </button>
+        </div>
       </div>
 
       <div className="toolbar">
         <label className="field">
-          View Mode
+          Mode
           <select
             className="select"
             value={mode}
-            onChange={(e) => setMode(e.target.value as "deps" | "code")}
+            onChange={(e) => {
+              const next = e.target.value as "deps" | "code";
+              setMode(next);
+              setKindFilter("");
+              if (next === "code" && layout === "force") setLayout("smart");
+            }}
           >
             <option value="deps">Inter-repo dependencies</option>
-            <option value="code">Repo code-map subgraph</option>
+            <option value="code">Repo code-map</option>
           </select>
         </label>
 
         {mode === "deps" ? (
           <label className="field">
-            Min Evidence Level
+            Evidence Level
             <select
               className="select"
               value={evidenceLevel}
@@ -140,18 +238,29 @@ export function GraphExplorerTab({ initialRepo }: { initialRepo?: string | null 
           </label>
         ) : (
           <>
-            <label className="field" style={{ minWidth: 220 }}>
-              Repository name / slug
+            <label className="field" style={{ minWidth: 200 }}>
+              Repository
               <input
                 type="text"
+                list="rg-repo-list"
                 className="input"
                 value={repoInput}
                 onChange={(e) => setRepoInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") loadGraph();
+                }}
                 placeholder="e.g. repograph"
               />
+              <datalist id="rg-repo-list">
+                {repos.map((r) => (
+                  <option key={r.id} value={r.slug || r.name}>
+                    {r.name} ({r.total_nodes} nodes)
+                  </option>
+                ))}
+              </datalist>
             </label>
             <label className="field">
-              Code-Map Tool
+              Mapping Tool
               <select
                 className="select"
                 value={tool}
@@ -166,7 +275,49 @@ export function GraphExplorerTab({ initialRepo }: { initialRepo?: string | null 
           </>
         )}
 
-        <button type="button" className="btn btn-primary" onClick={loadGraph} disabled={loading}>
+        <label className="field">
+          Node Kind
+          <select
+            className="select"
+            value={kindFilter}
+            onChange={(e) => setKindFilter(e.target.value)}
+          >
+            <option value="">All kinds</option>
+            {availableKinds.map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="field" style={{ minWidth: 170, flex: "1 1 170px" }}>
+          Filter Nodes
+          <input
+            type="search"
+            className="input"
+            value={searchFilter}
+            onChange={(e) => setSearchFilter(e.target.value)}
+            placeholder="Label, path, ID..."
+          />
+        </label>
+
+        <label className="field">
+          Limit
+          <select
+            className="select"
+            value={limit}
+            onChange={(e) => setLimit(Number(e.target.value))}
+          >
+            {[60, 100, 160, 250, 400].map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <button type="button" className="btn btn-primary" onClick={() => loadGraph()} disabled={loading}>
           {loading ? "Loading..." : "Load Graph"}
         </button>
       </div>
@@ -178,117 +329,197 @@ export function GraphExplorerTab({ initialRepo }: { initialRepo?: string | null 
       ) : null}
 
       <div className="split-layout">
-        <div>
-          <svg
-            className="graph-stage"
-            viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-            role="img"
-            aria-label="Repository graph visualization"
-          >
-            <defs>
-              <marker
-                id="rg-arrow"
-                viewBox="0 0 10 10"
-                refX="18"
-                refY="5"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--or-border)" />
-              </marker>
-            </defs>
-
-            {(graph?.edges ?? []).map((e, i) => {
-              const a = posMap.get(e.source);
-              const b = posMap.get(e.target);
-              if (!a || !b) return null;
-              const isHighlighted =
-                selectedNode && (e.source === selectedNode.id || e.target === selectedNode.id);
-              return (
-                <line
-                  key={`${e.source}-${e.target}-${i}`}
-                  x1={a.x}
-                  y1={a.y}
-                  x2={b.x}
-                  y2={b.y}
-                  stroke={isHighlighted ? "var(--or-accent)" : "var(--or-divider)"}
-                  strokeWidth={isHighlighted ? 2.2 : 1.1}
-                  strokeOpacity={selectedNode && !isHighlighted ? 0.28 : 0.85}
-                  markerEnd="url(#rg-arrow)"
-                />
-              );
-            })}
-
-            {positioned.map((n) => {
-              const active = selectedNode?.id === n.id;
-              return (
-                <g
-                  key={n.id}
-                  transform={`translate(${n.x},${n.y})`}
-                  style={{ cursor: "pointer" }}
-                  onClick={() => setSelectedNode(n)}
-                >
-                  <circle
-                    r={active ? 11 : 7.5}
-                    fill={active ? "var(--or-accent)" : "var(--or-surface-2)"}
-                    stroke={active ? "var(--or-focus)" : "var(--or-accent)"}
-                    strokeWidth={active ? 2.4 : 1.5}
-                  />
-                  <text
-                    y={-12}
-                    textAnchor="middle"
-                    fill="var(--or-ink)"
-                    fontSize={10.5}
-                    style={{ pointerEvents: "none" }}
-                  >
-                    {n.label.length > 20 ? n.label.slice(0, 19) + "…" : n.label}
-                  </text>
-                </g>
-              );
-            })}
-
-            {positioned.length === 0 ? (
-              <text
-                x={WIDTH / 2}
-                y={HEIGHT / 2}
-                textAnchor="middle"
-                fill="var(--or-muted)"
-                fontSize={14}
-              >
-                {loading ? "Loading graph..." : "No nodes to display."}
-              </text>
-            ) : null}
-          </svg>
-        </div>
+        <InteractiveGraph
+          nodes={filteredGraph.nodes}
+          edges={filteredGraph.edges}
+          layout={layout}
+          onLayoutChange={setLayout}
+          selectedNodeId={selectedNode?.id ?? null}
+          selectedEdgeIndex={selectedEdge?.index ?? null}
+          onSelectNode={(n) => {
+            setSelectedNode(n);
+            if (n) setSelectedEdge(null);
+          }}
+          onSelectEdge={(edge, index) => {
+            if (edge && index !== null) {
+              setSelectedEdge({ edge, index });
+              setSelectedNode(null);
+            } else {
+              setSelectedEdge(null);
+            }
+          }}
+          clusterMode={mode === "code" ? "auto" : "kind"}
+          loading={loading}
+          ariaLabel="Repository graph visualization"
+        />
 
         <aside style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <div className="panel">
-            <h2 style={{ margin: "0 0 8px", fontSize: "1rem" }}>Selected Node</h2>
-            {selectedNode ? (
-              <dl className="kv-grid">
-                <dt>Label</dt>
-                <dd>{selectedNode.label}</dd>
-                <dt>ID</dt>
-                <dd className="mono">{selectedNode.id}</dd>
-                <dt>Kind</dt>
-                <dd>{selectedNode.kind ?? "—"}</dd>
-                {selectedNode.tool ? (
-                  <>
-                    <dt>Tool</dt>
-                    <dd>{selectedNode.tool}</dd>
-                  </>
-                ) : null}
-                {selectedNode.file_path ? (
-                  <>
-                    <dt>File</dt>
-                    <dd className="mono">{selectedNode.file_path}</dd>
-                  </>
-                ) : null}
-              </dl>
+            <h2 style={{ margin: "0 0 8px", fontSize: "1rem" }}>
+              {selectedEdge ? "Selected Edge" : "Selected Node"}
+            </h2>
+
+            {selectedEdge ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <dl className="kv-grid">
+                  <dt>Relation</dt>
+                  <dd>
+                    <span className="chip chip-accent mono">{selectedEdge.edge.kind ?? "RELATES"}</span>
+                  </dd>
+                  <dt>Source</dt>
+                  <dd>
+                    <button
+                      type="button"
+                      className="btn-link mono"
+                      onClick={() => {
+                        const n = nodeLabelMap.get(selectedEdge.edge.source);
+                        if (n) {
+                          setSelectedNode(n);
+                          setSelectedEdge(null);
+                        }
+                      }}
+                    >
+                      {nodeLabelMap.get(selectedEdge.edge.source)?.label ?? selectedEdge.edge.source}
+                    </button>
+                  </dd>
+                  <dt>Target</dt>
+                  <dd>
+                    <button
+                      type="button"
+                      className="btn-link mono"
+                      onClick={() => {
+                        const n = nodeLabelMap.get(selectedEdge.edge.target);
+                        if (n) {
+                          setSelectedNode(n);
+                          setSelectedEdge(null);
+                        }
+                      }}
+                    >
+                      {nodeLabelMap.get(selectedEdge.edge.target)?.label ?? selectedEdge.edge.target}
+                    </button>
+                  </dd>
+                  {selectedEdge.edge.evidence_level ? (
+                    <>
+                      <dt>Evidence</dt>
+                      <dd>
+                        <span className="chip chip-info">{selectedEdge.edge.evidence_level}</span>
+                      </dd>
+                    </>
+                  ) : null}
+                  {selectedEdge.edge.tool ? (
+                    <>
+                      <dt>Tool</dt>
+                      <dd className="mono">{selectedEdge.edge.tool}</dd>
+                    </>
+                  ) : null}
+                  {selectedEdge.edge.weight !== undefined ? (
+                    <>
+                      <dt>Weight</dt>
+                      <dd className="mono">{String(selectedEdge.edge.weight)}</dd>
+                    </>
+                  ) : null}
+                  {selectedEdge.edge.file_path ? (
+                    <>
+                      <dt>File</dt>
+                      <dd className="mono">{selectedEdge.edge.file_path}</dd>
+                    </>
+                  ) : null}
+                </dl>
+              </div>
+            ) : selectedNode ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <dl className="kv-grid">
+                  <dt>Label</dt>
+                  <dd style={{ fontWeight: 600 }}>{selectedNode.label}</dd>
+                  <dt>ID</dt>
+                  <dd className="mono">{selectedNode.id}</dd>
+                  <dt>Kind</dt>
+                  <dd>
+                    <button
+                      type="button"
+                      className="chip chip-btn"
+                      onClick={() => setKindFilter(selectedNode.kind ?? "")}
+                      title="Filter graph by this kind"
+                    >
+                      {selectedNode.kind ?? "—"}
+                    </button>
+                  </dd>
+                  {selectedNode.tool ? (
+                    <>
+                      <dt>Tool</dt>
+                      <dd>
+                        <button
+                          type="button"
+                          className="chip chip-info chip-btn"
+                          onClick={() => setTool(selectedNode.tool!)}
+                        >
+                          {selectedNode.tool}
+                        </button>
+                      </dd>
+                    </>
+                  ) : null}
+                  {selectedNode.community !== undefined && selectedNode.community !== null && selectedNode.community !== "" ? (
+                    <>
+                      <dt>Community</dt>
+                      <dd className="mono">{String(selectedNode.community)}</dd>
+                    </>
+                  ) : null}
+                  {selectedNode.file_path ? (
+                    <>
+                      <dt>File</dt>
+                      <dd className="mono">{selectedNode.file_path}</dd>
+                    </>
+                  ) : null}
+                </dl>
+
+                <div className="quick-links">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => onOpenRepo(repoGuess(selectedNode))}
+                  >
+                    Open in Repositories
+                  </button>
+                  {mode === "deps" ? (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => switchToCodeMap(selectedNode.label || selectedNode.id)}
+                    >
+                      Code Map
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setMode("deps");
+                        setKindFilter("");
+                        setSearchFilter(selectedNode.label);
+                      }}
+                    >
+                      Filter Deps
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setPathSource(selectedNode.label || selectedNode.id)}
+                  >
+                    Set Path Source
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setPathTarget(selectedNode.label || selectedNode.id)}
+                  >
+                    Set Path Target
+                  </button>
+                </div>
+              </div>
             ) : (
               <div className="muted" style={{ fontSize: "0.84rem" }}>
-                Click any node in the graph to highlight its edges and view details.
+                Click any node or edge to inspect details, filter, jump to Repositories, or set shortest path endpoints.
               </div>
             )}
           </div>
@@ -329,7 +560,20 @@ export function GraphExplorerTab({ initialRepo }: { initialRepo?: string | null 
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {(pathResult.nodes ?? []).map((n, i) => (
                       <div key={`${n.id}-${i}`}>
-                        <strong>{n.name}</strong>{" "}
+                        <button
+                          type="button"
+                          className="btn-link"
+                          style={{ fontWeight: 600 }}
+                          onClick={() => {
+                            if (n.labels.some((l) => l.includes("Repository"))) {
+                              onOpenRepo(n.name);
+                            } else {
+                              setSearchFilter(n.name);
+                            }
+                          }}
+                        >
+                          {n.name}
+                        </button>{" "}
                         <span className="chip">{n.labels.join(":")}</span>
                         {pathResult.relationships?.[i] ? (
                           <div className="mono muted" style={{ paddingLeft: 12 }}>

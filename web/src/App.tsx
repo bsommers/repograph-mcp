@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { ThemeRoot } from "framekit/react";
 import {
   FRAMEKIT_THEMES,
@@ -9,8 +9,9 @@ import {
   themeStyleVars,
   type ThemeId,
 } from "./themes";
+import { readHashState, replaceHashState, writeHashState, type HashState, type TabId } from "./urlState";
 import { RingMark } from "./components/RingMark";
-import { OverviewTab, type TabId } from "./components/OverviewTab";
+import { OverviewTab } from "./components/OverviewTab";
 import { ReposTab } from "./components/ReposTab";
 import { GraphExplorerTab } from "./components/GraphExplorerTab";
 import { OntologiesTab } from "./components/OntologiesTab";
@@ -26,8 +27,8 @@ const TABS: Array<{ id: TabId; label: string }> = [
 
 export function App() {
   const [themeId, setThemeId] = useState<ThemeId>(loadSavedTheme);
-  const [activeTab, setActiveTab] = useState<TabId>("overview");
-  const [graphRepo, setGraphRepo] = useState<string | null>(null);
+  const [hashState, setHashState] = useState<HashState>(() => readHashState());
+  const activeTab: TabId = hashState.tab ?? "overview";
 
   useEffect(() => {
     applyTheme(themeId);
@@ -38,10 +39,49 @@ export function App() {
     document.title = `${label} — Repograph`;
   }, [activeTab]);
 
-  const handleOpenGraph = (repoName: string) => {
-    setGraphRepo(repoName);
-    setActiveTab("graph");
-  };
+  useEffect(() => {
+    const onHashChange = () => setHashState(readHashState());
+    window.addEventListener("hashchange", onHashChange);
+    window.addEventListener("popstate", onHashChange);
+    return () => {
+      window.removeEventListener("hashchange", onHashChange);
+      window.removeEventListener("popstate", onHashChange);
+    };
+  }, []);
+
+  const syncHash = useCallback(
+    (patch: Partial<Record<keyof HashState, string | null | undefined>>, replace = false) => {
+      writeHashState(patch, replace);
+      setHashState(readHashState());
+    },
+    [],
+  );
+
+  const navigateTab = useCallback((tab: TabId) => {
+    replaceHashState({ tab });
+    setHashState(readHashState());
+  }, []);
+
+  const openRepo = useCallback((repoName: string) => {
+    replaceHashState({ tab: "repos", repo: repoName });
+    setHashState(readHashState());
+  }, []);
+
+  const openGraph = useCallback((repoName: string, tool?: string) => {
+    replaceHashState({
+      tab: "graph",
+      mode: "code",
+      repo: repoName,
+      tool: tool && tool !== "all" ? tool : undefined,
+      layout: "smart",
+    });
+    setHashState(readHashState());
+  }, []);
+
+  const openOntology = useCallback((ontId: string) => {
+    replaceHashState({ tab: "ontologies", ont: ontId, view: "graph" });
+    setHashState(readHashState());
+  }, []);
 
   const tokens = THEME_TOKENS[themeId];
   const fkTheme = FRAMEKIT_THEMES[themeId];
@@ -105,7 +145,7 @@ export function App() {
             role="tab"
             className="nav-tab"
             aria-selected={activeTab === tab.id}
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => navigateTab(tab.id)}
           >
             {tab.label}
           </button>
@@ -113,11 +153,33 @@ export function App() {
       </nav>
 
       <main id="main-content" className="main-content">
-        {activeTab === "overview" ? <OverviewTab onNavigate={setActiveTab} /> : null}
-        {activeTab === "repos" ? <ReposTab onOpenGraph={handleOpenGraph} /> : null}
-        {activeTab === "graph" ? <GraphExplorerTab initialRepo={graphRepo} /> : null}
-        {activeTab === "ontologies" ? <OntologiesTab /> : null}
-        {activeTab === "schema" ? <SchemaCypherTab /> : null}
+        {activeTab === "overview" ? <OverviewTab onNavigate={navigateTab} /> : null}
+        {activeTab === "repos" ? (
+          <ReposTab
+            initialRepo={hashState.repo}
+            initialSearch={hashState.q}
+            onSyncHash={syncHash}
+            onOpenGraph={openGraph}
+            onOpenOntology={openOntology}
+          />
+        ) : null}
+        {activeTab === "graph" ? (
+          <GraphExplorerTab
+            initialState={hashState}
+            onSyncHash={syncHash}
+            onOpenRepo={openRepo}
+          />
+        ) : null}
+        {activeTab === "ontologies" ? (
+          <OntologiesTab
+            initialState={hashState}
+            onSyncHash={syncHash}
+            onOpenRepo={openRepo}
+          />
+        ) : null}
+        {activeTab === "schema" ? (
+          <SchemaCypherTab onOpenRepo={openRepo} onOpenOntology={openOntology} />
+        ) : null}
       </main>
     </ThemeRoot>
   );

@@ -163,6 +163,252 @@ async def api_path(request: Request) -> JSONResponse:
     return _with_db(lambda db: db.shortest_path(source, target))
 
 
+def _norm_iri(val: str) -> str:
+    return val.strip().rstrip("#/").lower()
+
+
+async def api_ontologies_graph(request: Request) -> JSONResponse:
+    tier = request.query_params.get("tier") or None
+    status = request.query_params.get("status") or None
+
+    def _query(db: GraphDBClient) -> dict[str, Any]:
+        where: list[str] = []
+        params: dict[str, Any] = {}
+        if tier:
+            where.append("toString(o.tier) = toString($tier)")
+            params["tier"] = tier
+        if status:
+            where.append("o.publication_status = $status")
+            params["status"] = status
+        q = "MATCH (o:OntologyModule)"
+        if where:
+            q += " WHERE " + " AND ".join(where)
+        q += """
+        OPTIONAL MATCH (r:LocalRepository)-[:HOSTS_ONTOLOGY]->(o)
+        RETURN o.id AS id, o.iri AS iri, o.prefix AS prefix, o.tier AS tier,
+               o.label AS label, o.definition AS definition,
+               o.publication_status AS publication_status,
+               o.term_count AS term_count, o.repo_name AS repo_name,
+               o.file_path AS file_path, o.imports AS imports,
+               r.id AS repo_id, coalesce(r.slug, r.name) AS repo_slug, r.name AS hosted_repo_name
+        ORDER BY o.tier, o.prefix, o.id
+        """
+        rows = db.run_read_cypher(q, params)
+        nodes: list[dict[str, Any]] = []
+        iri_to_id: dict[str, str] = {}
+        prefix_to_id: dict[str, str] = {}
+        id_set: set[str] = set()
+
+        for r in rows:
+            oid = r["id"]
+            if not oid or oid in id_set:
+                continue
+            id_set.add(oid)
+            tier_val = r.get("tier")
+            tier_str = str(tier_val) if tier_val is not None else "unknown"
+            prefix = r.get("prefix") or ""
+            iri = r.get("iri") or ""
+            if iri:
+                iri_to_id[_norm_iri(iri)] = oid
+            if prefix:
+                prefix_to_id[prefix.strip().lower()] = oid
+            imports = r.get("imports") or []
+            if not isinstance(imports, list):
+                imports = [str(imports)] if imports else []
+            nodes.append(
+                {
+                    "id": oid,
+                    "iri": iri,
+                    "label": prefix or r.get("label") or oid,
+                    "prefix": prefix,
+                    "tier": tier_str,
+                    "kind": f"tier-{tier_str}",
+                    "publication_status": r.get("publication_status") or "unknown",
+                    "term_count": r.get("term_count") or 0,
+                    "repo_name": r.get("hosted_repo_name") or r.get("repo_name"),
+                    "repo_slug": r.get("repo_slug") or r.get("repo_name"),
+                    "repo_id": r.get("repo_id"),
+                    "file_path": r.get("file_path"),
+                    "definition": r.get("definition"),
+                    "imports": imports,
+                }
+            )
+
+        edges: list[dict[str, Any]] = []
+        seen_edges: set[tuple[str, str, str]] = set()
+        for n in nodes:
+            src = n["id"]
+            for raw_imp in n.get("imports") or []:
+                imp = str(raw_imp).strip()
+                if not imp:
+                    continue
+                target = iri_to_id.get(_norm_iri(imp)) or prefix_to_id.get(imp.lower())
+                if not target:
+                    # Fallback: match trailing segment against prefix or IRI suffix
+                    tail = _norm_iri(imp).rsplit("/", 1)[-1].split(".")[0]
+                    target = prefix_to_id.get(tail)
+                if target and target != src:
+                    key = (src, target, "IMPORTS")
+                    if key not in seen_edges:
+                        seen_edges.add(key)
+                        edges.append(
+                            {
+                                "source": src,
+                                "target": target,
+                                "kind": "IMPORTS",
+                            }
+                        )
+
+        repo_links = [
+            {
+                "ontology_id": n["id"],
+                "repo_id": n["repo_id"],
+                "repo_name": n["repo_name"],
+                "repo_slug": n["repo_slug"],
+            }
+            for n in nodes
+            if n.get("repo_name")
+        ]
+        return {"nodes": nodes, "edges": edges, "repo_links": repo_links}
+
+    return _with_db(_query)
+
+
+async def api_ontology_module(request: Request) -> JSONResponse:
+    mod_id = request.path_params["id"]
+
+    def _query(db: GraphDBClient) -> dict[str, Any]:
+        rows = db.run_read_cypher(
+            """
+            MATCH (o:OntologyModule)
+            WHERE o.id = $id OR o.iri = $id OR toLower(o.prefix) = toLower($id)
+            OPTIONAL MATCH (r:LocalRepository)-[:HOSTS_ONTOLOGY]->(o)
+            RETURN o.id AS id, o.iri AS iri, o.prefix AS prefix, o.tier AS tier,
+                   o.label AS label, o.definition AS definition,
+                   o.publication_status AS publication_status,
+                   o.term_count AS term_count, o.repo_name AS repo_name,
+                   o.file_path AS file_path, o.imports AS imports,
+                   o.updated_at AS updated_at,
+                   r.id AS repo_id, r.name AS hosted_repo_name, r.slug AS repo_slug
+            LIMIT 1
+            """,
+            {"id": mod_id},
+        )
+        if not rows:
+            return {"_not_found": True}
+        mod = rows[0]
+        actual_id = mod["id"]
+        terms = db.run_read_cypher(
+            """
+            MATCH (o:OntologyModule {id: $id})-[:DEFINES_TERM]->(t:OntologyTerm)
+            RETURN t.iri AS iri, t.label AS label, t.kind AS kind,
+                   t.tier AS tier, t.definition AS definition
+            ORDER BY t.kind, t.label
+            LIMIT 500
+            """,
+            {"id": actual_id},
+        )
+        all_mods = db.run_read_cypher(
+            """
+            MATCH (o:OntologyModule)
+            RETURN o.id AS id, o.iri AS iri, o.prefix AS prefix,
+                   o.tier AS tier, o.label AS label, o.imports AS imports
+            """
+        )
+        iri_to_mod: dict[str, dict[str, Any]] = {}
+        prefix_to_mod: dict[str, dict[str, Any]] = {}
+        for m in all_mods:
+            if m.get("iri"):
+                iri_to_mod[_norm_iri(m["iri"])] = m
+            if m.get("prefix"):
+                prefix_to_mod[m["prefix"].strip().lower()] = m
+
+        imports = mod.get("imports") or []
+        if not isinstance(imports, list):
+            imports = [str(imports)] if imports else []
+        imported_modules: list[dict[str, Any]] = []
+        seen_imp: set[str] = set()
+        for raw_imp in imports:
+            imp = str(raw_imp).strip()
+            target = iri_to_mod.get(_norm_iri(imp)) or prefix_to_mod.get(imp.lower())
+            if not target:
+                tail = _norm_iri(imp).rsplit("/", 1)[-1].split(".")[0]
+                target = prefix_to_mod.get(tail)
+            if target and target["id"] != actual_id and target["id"] not in seen_imp:
+                seen_imp.add(target["id"])
+                imported_modules.append(
+                    {
+                        "id": target["id"],
+                        "prefix": target.get("prefix") or "",
+                        "label": target.get("label") or target["id"],
+                        "tier": str(target.get("tier") or ""),
+                    }
+                )
+
+        my_iri = _norm_iri(mod.get("iri") or "")
+        my_prefix = (mod.get("prefix") or "").strip().lower()
+        imported_by: list[dict[str, Any]] = []
+        for m in all_mods:
+            if m["id"] == actual_id:
+                continue
+            m_imps = m.get("imports") or []
+            if not isinstance(m_imps, list):
+                continue
+            for raw_imp in m_imps:
+                imp = str(raw_imp).strip()
+                n_imp = _norm_iri(imp)
+                tail = n_imp.rsplit("/", 1)[-1].split(".")[0]
+                if (my_iri and n_imp == my_iri) or (my_prefix and (imp.lower() == my_prefix or tail == my_prefix)):
+                    imported_by.append(
+                        {
+                            "id": m["id"],
+                            "prefix": m.get("prefix") or "",
+                            "label": m.get("label") or m["id"],
+                            "tier": str(m.get("tier") or ""),
+                        }
+                    )
+                    break
+
+        repo = None
+        if mod.get("repo_id") or mod.get("hosted_repo_name") or mod.get("repo_name"):
+            repo = {
+                "id": mod.get("repo_id"),
+                "name": mod.get("hosted_repo_name") or mod.get("repo_name"),
+                "slug": mod.get("repo_slug") or mod.get("repo_name"),
+            }
+        return {
+            "module": {
+                "id": actual_id,
+                "iri": mod.get("iri") or "",
+                "prefix": mod.get("prefix") or "",
+                "tier": str(mod.get("tier") or ""),
+                "label": mod.get("label") or actual_id,
+                "definition": mod.get("definition"),
+                "publication_status": mod.get("publication_status") or "unknown",
+                "term_count": mod.get("term_count") or len(terms),
+                "repo_name": mod.get("hosted_repo_name") or mod.get("repo_name"),
+                "file_path": mod.get("file_path"),
+                "imports": imports,
+                "updated_at": mod.get("updated_at"),
+            },
+            "repo": repo,
+            "terms": terms,
+            "imported_modules": imported_modules,
+            "imported_by": imported_by,
+        }
+
+    try:
+        with GraphDBClient(get_settings()) as db:
+            result = _query(db)
+            if result.get("_not_found"):
+                return JSONResponse({"error": f"Ontology module not found: {mod_id}"}, status_code=404)
+            return JSONResponse(result)
+    except ValueError as exc:
+        return _error_response(exc, status_code=400)
+    except Exception as exc:  # pragma: no cover
+        return _error_response(exc, status_code=503)
+
+
 async def api_ontologies(request: Request) -> JSONResponse:
     tier = request.query_params.get("tier") or None
     status = request.query_params.get("status") or None
@@ -313,6 +559,8 @@ routes = [
     Route("/api/symbols", api_symbols, methods=["GET"]),
     Route("/api/path", api_path, methods=["GET"]),
     Route("/api/ontologies/search", api_ontologies_search, methods=["GET"]),
+    Route("/api/ontologies/graph", api_ontologies_graph, methods=["GET"]),
+    Route("/api/ontologies/module/{id:path}", api_ontology_module, methods=["GET"]),
     Route("/api/ontologies", api_ontologies, methods=["GET"]),
     Route("/api/overview-graph", api_overview_graph, methods=["GET"]),
     Route("/api/cypher", api_cypher, methods=["POST"]),

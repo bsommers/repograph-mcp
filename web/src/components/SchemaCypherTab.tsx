@@ -31,7 +31,13 @@ function renderCell(val: unknown): string {
   return String(val);
 }
 
-export function SchemaCypherTab() {
+export function SchemaCypherTab({
+  onOpenRepo,
+  onOpenOntology,
+}: {
+  onOpenRepo: (repoName: string) => void;
+  onOpenOntology: (ontId: string) => void;
+}) {
   const [schema, setSchema] = useState<SchemaResponse | null>(null);
   const [schemaError, setSchemaError] = useState<string | null>(null);
   const [cypher, setCypher] = useState(PRESET_QUERIES[0]!.cypher);
@@ -83,9 +89,15 @@ export function SchemaCypherTab() {
           </h2>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {(schema?.labels ?? []).map((lbl) => (
-              <span key={lbl} className="chip">
+              <button
+                key={lbl}
+                type="button"
+                className="chip chip-btn"
+                title={`Query sample ${lbl} nodes`}
+                onClick={() => setCypher(`MATCH (n:\`${lbl}\`)\nRETURN properties(n) AS props\nLIMIT 25`)}
+              >
                 {lbl}: <strong className="mono">{schema?.node_counts[lbl] ?? 0}</strong>
-              </span>
+              </button>
             ))}
           </div>
         </div>
@@ -96,9 +108,19 @@ export function SchemaCypherTab() {
           </h2>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {(schema?.relationship_types ?? []).map((rt) => (
-              <span key={rt} className="chip chip-info">
+              <button
+                key={rt}
+                type="button"
+                className="chip chip-info chip-btn"
+                title={`Query sample ${rt} edges`}
+                onClick={() =>
+                  setCypher(
+                    `MATCH (a)-[r:\`${rt}\`]->(b)\nRETURN coalesce(a.name, a.label, a.id) AS source, type(r) AS rel, coalesce(b.name, b.label, b.id) AS target\nLIMIT 25`,
+                  )
+                }
+              >
                 {rt}: <strong className="mono">{schema?.relationship_counts[rt] ?? 0}</strong>
-              </span>
+              </button>
             ))}
           </div>
         </div>
@@ -185,11 +207,36 @@ export function SchemaCypherTab() {
                 ) : (
                   rows.map((row, i) => (
                     <tr key={i}>
-                      {columns.map((col) => (
-                        <td key={col} className="mono">
-                          {renderCell(row[col])}
-                        </td>
-                      ))}
+                      {columns.map((col) => {
+                        const raw = row[col];
+                        const text = renderCell(raw);
+                        const lc = col.toLowerCase();
+                        if (typeof raw === "string" && raw) {
+                          if (lc === "repo" || lc === "repository" || lc === "source" || lc === "target" || lc === "repo_name") {
+                            return (
+                              <td key={col} className="mono">
+                                <button type="button" className="btn-link" onClick={() => onOpenRepo(raw)}>
+                                  {text}
+                                </button>
+                              </td>
+                            );
+                          }
+                          if (lc === "prefix" || lc === "ontology" || lc === "ont") {
+                            return (
+                              <td key={col} className="mono">
+                                <button type="button" className="btn-link" onClick={() => onOpenOntology(raw)}>
+                                  {text}
+                                </button>
+                              </td>
+                            );
+                          }
+                        }
+                        return (
+                          <td key={col} className="mono">
+                            {text}
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))
                 )}

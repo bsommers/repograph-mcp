@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { Card, MetricCard } from "framekit/react";
 import { api, type StatusResponse } from "../api";
+import type { TabId } from "../urlState";
 
-export type TabId = "overview" | "repos" | "graph" | "ontologies" | "schema";
+export type { TabId };
 
 function formatNumber(n: number | undefined): string {
   if (typeof n !== "number" || Number.isNaN(n)) return "—";
@@ -57,67 +58,79 @@ export function OverviewTab({ onNavigate }: { onNavigate: (tab: TabId) => void }
       ) : null}
 
       <div className="kpi-grid">
-        <MetricCard
-          label="Repositories"
-          value={formatNumber(totals.repos)}
-          variant="surface"
-          style={{
-            background: "var(--or-surface)",
-            color: "var(--or-ink)",
-            border: "1px solid var(--or-border)",
-          }}
-        />
-        <MetricCard
-          label="Code Graphs"
-          value={formatNumber(totals.graphs)}
-          variant="surface"
-          style={{
-            background: "var(--or-surface)",
-            color: "var(--or-ink)",
-            border: "1px solid var(--or-border)",
-          }}
-        />
-        <MetricCard
-          label="Graph Nodes"
-          value={formatNumber(totals.graph_nodes)}
-          variant="surface"
-          style={{
-            background: "var(--or-surface)",
-            color: "var(--or-ink)",
-            border: "1px solid var(--or-border)",
-          }}
-        />
-        <MetricCard
-          label="Relation Evidence"
-          value={formatNumber(totals.evidence)}
-          variant="surface"
-          style={{
-            background: "var(--or-surface)",
-            color: "var(--or-ink)",
-            border: "1px solid var(--or-border)",
-          }}
-        />
-        <MetricCard
-          label="Ontologies"
-          value={formatNumber(totals.ontologies)}
-          variant="surface"
-          style={{
-            background: "var(--or-surface)",
-            color: "var(--or-ink)",
-            border: "1px solid var(--or-border)",
-          }}
-        />
-        <MetricCard
-          label="Last Poll / LLM Tokens"
-          value={`${llmTokens} tok`}
-          delta={latestRun ? formatTime(latestRun.finished_at ?? latestRun.started_at) : "No runs yet"}
-          variant="surface"
-          style={{
-            background: "var(--or-surface)",
-            color: "var(--or-ink)",
-            border: "1px solid var(--or-border)",
-          }}
-        />
+        <button type="button" className="kpi-clickable" onClick={() => onNavigate("repos")}>
+          <MetricCard
+            label="Repositories"
+            value={formatNumber(totals.repos)}
+            variant="surface"
+            style={{
+              background: "var(--or-surface)",
+              color: "var(--or-ink)",
+              border: "1px solid var(--or-border)",
+            }}
+          />
+        </button>
+        <button type="button" className="kpi-clickable" onClick={() => onNavigate("graph")}>
+          <MetricCard
+            label="Code Graphs"
+            value={formatNumber(totals.graphs)}
+            variant="surface"
+            style={{
+              background: "var(--or-surface)",
+              color: "var(--or-ink)",
+              border: "1px solid var(--or-border)",
+            }}
+          />
+        </button>
+        <button type="button" className="kpi-clickable" onClick={() => onNavigate("graph")}>
+          <MetricCard
+            label="Graph Nodes"
+            value={formatNumber(totals.graph_nodes)}
+            variant="surface"
+            style={{
+              background: "var(--or-surface)",
+              color: "var(--or-ink)",
+              border: "1px solid var(--or-border)",
+            }}
+          />
+        </button>
+        <button type="button" className="kpi-clickable" onClick={() => onNavigate("graph")}>
+          <MetricCard
+            label="Relation Evidence"
+            value={formatNumber(totals.evidence)}
+            variant="surface"
+            style={{
+              background: "var(--or-surface)",
+              color: "var(--or-ink)",
+              border: "1px solid var(--or-border)",
+            }}
+          />
+        </button>
+        <button type="button" className="kpi-clickable" onClick={() => onNavigate("ontologies")}>
+          <MetricCard
+            label="Ontologies"
+            value={formatNumber(totals.ontologies)}
+            variant="surface"
+            style={{
+              background: "var(--or-surface)",
+              color: "var(--or-ink)",
+              border: "1px solid var(--or-border)",
+            }}
+          />
+        </button>
+        <button type="button" className="kpi-clickable" onClick={() => onNavigate("schema")}>
+          <MetricCard
+            label="Last Poll / LLM Tokens"
+            value={`${llmTokens} tok`}
+            delta={latestRun ? formatTime(latestRun.finished_at ?? latestRun.started_at) : "No runs yet"}
+            variant="surface"
+            style={{
+              background: "var(--or-surface)",
+              color: "var(--or-ink)",
+              border: "1px solid var(--or-border)",
+            }}
+          />
+        </button>
       </div>
 
       <div className="grid-2" style={{ marginBottom: 18 }}>

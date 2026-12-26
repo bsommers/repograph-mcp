@@ -3,23 +3,61 @@ import { EmptyState } from "framekit/react";
 import { api, type DependenciesResponse, type RepoDetail, type RepoListItem } from "../api";
 
 export function ReposTab({
+  initialRepo,
+  initialSearch,
+  onSyncHash,
   onOpenGraph,
+  onOpenOntology,
 }: {
-  onOpenGraph: (repoName: string) => void;
+  initialRepo?: string | null;
+  initialSearch?: string | null;
+  onSyncHash: (patch: { tab?: "repos"; repo?: string | null; q?: string | null }, replace?: boolean) => void;
+  onOpenGraph: (repoName: string, tool?: string) => void;
+  onOpenOntology: (ontId: string) => void;
 }) {
   const [repos, setRepos] = useState<RepoListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch ?? "");
   const [language, setLanguage] = useState("");
   const [hasGraph, setHasGraph] = useState("");
 
-  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [selectedName, setSelectedName] = useState<string | null>(initialRepo ?? null);
   const [detail, setDetail] = useState<RepoDetail | null>(null);
   const [deps, setDeps] = useState<DependenciesResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+
+  const loadRepoDetailByKey = (key: string) => {
+    setSelectedName(key);
+    setDetail(null);
+    setDeps(null);
+    setDetailError(null);
+    setDetailLoading(true);
+    onSyncHash({ tab: "repos", repo: key }, true);
+    Promise.all([api.repoDetail(key), api.dependencies(key, "both", "mention")])
+      .then(([d, dep]) => {
+        setDetail(d);
+        setDeps(dep);
+      })
+      .catch((err: Error) => setDetailError(err.message))
+      .finally(() => setDetailLoading(false));
+  };
+
+  useEffect(() => {
+    if (initialRepo && initialRepo !== selectedName) {
+      loadRepoDetailByKey(initialRepo);
+    } else if (initialRepo && !detail && !detailLoading) {
+      loadRepoDetailByKey(initialRepo);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialRepo]);
+
+  useEffect(() => {
+    onSyncHash({ tab: "repos", q: search.trim() || null }, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
 
   const loadRepos = () => {
     setLoading(true);
@@ -52,18 +90,7 @@ export function ReposTab({
 
   const selectRepo = (repo: RepoListItem) => {
     const key = repo.slug || repo.name || repo.id;
-    setSelectedName(key);
-    setDetail(null);
-    setDeps(null);
-    setDetailError(null);
-    setDetailLoading(true);
-    Promise.all([api.repoDetail(key), api.dependencies(key, "both", "mention")])
-      .then(([d, dep]) => {
-        setDetail(d);
-        setDeps(dep);
-      })
-      .catch((err: Error) => setDetailError(err.message))
-      .finally(() => setDetailLoading(false));
+    loadRepoDetailByKey(key);
   };
 
   return (
@@ -290,14 +317,25 @@ export function ReposTab({
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {detail.graphs.map((g, i) => (
-                      <div key={String(g.id ?? i)} className="panel-muted">
+                      <button
+                        key={String(g.id ?? i)}
+                        type="button"
+                        className="panel-muted chip-btn"
+                        style={{ width: "100%", textAlign: "left", cursor: "pointer" }}
+                        onClick={() =>
+                          onOpenGraph(
+                            String(detail.local.slug ?? detail.local.name ?? selectedName),
+                            String(g.tool ?? "all"),
+                          )
+                        }
+                      >
                         <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                           <span className="chip chip-info">{String(g.tool ?? "unknown")}</span>
                           <span className="mono muted">
-                            {String(g.node_count ?? 0)} nodes / {String(g.edge_count ?? 0)} edges
+                            {String(g.node_count ?? 0)} nodes / {String(g.edge_count ?? 0)} edges →
                           </span>
                         </div>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -314,10 +352,16 @@ export function ReposTab({
                 ) : (
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     {detail.packages.map((p, i) => (
-                      <span key={String(p.id ?? i)} className="chip">
+                      <button
+                        key={String(p.id ?? i)}
+                        type="button"
+                        className="chip chip-btn"
+                        onClick={() => setSearch(String(p.name ?? ""))}
+                        title="Filter repositories by package name"
+                      >
                         {String(p.ecosystem ?? "pkg")}:{String(p.name ?? "?")}
                         {p.version ? `@${String(p.version)}` : ""}
-                      </span>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -337,15 +381,29 @@ export function ReposTab({
                       <div key={`out-${i}`} className="panel-muted">
                         <span className="chip chip-accent">out</span>{" "}
                         <span className="mono">{e.relation}</span> →{" "}
-                        <strong>{e.target_name || e.target_id}</strong>{" "}
+                        <button
+                          type="button"
+                          className="btn-link"
+                          style={{ fontWeight: 600 }}
+                          onClick={() => loadRepoDetailByKey(e.target_slug || e.target_name || e.target_id || "")}
+                        >
+                          {e.target_name || e.target_id}
+                        </button>{" "}
                         <span className="chip">{e.evidence_level}</span>
                       </div>
                     ))}
                     {deps.incoming.slice(0, 12).map((e, i) => (
                       <div key={`in-${i}`} className="panel-muted">
                         <span className="chip chip-info">in</span>{" "}
-                        <strong>{e.source_name || e.source_id}</strong> →{" "}
-                        <span className="mono">{e.relation}</span>{" "}
+                        <button
+                          type="button"
+                          className="btn-link"
+                          style={{ fontWeight: 600 }}
+                          onClick={() => loadRepoDetailByKey(e.source_slug || e.source_name || e.source_id || "")}
+                        >
+                          {e.source_name || e.source_id}
+                        </button>{" "}
+                        → <span className="mono">{e.relation}</span>{" "}
                         <span className="chip">{e.evidence_level}</span>
                       </div>
                     ))}
@@ -366,12 +424,14 @@ export function ReposTab({
                     {detail.ontologies
                       .filter((o) => o && o.id)
                       .map((o) => (
-                        <span
+                        <button
                           key={o.id}
-                          className={`chip${o.publication_status === "unpublished" ? " chip-warning" : " chip-success"}`}
+                          type="button"
+                          className={`chip chip-btn${o.publication_status === "unpublished" ? " chip-warning" : " chip-success"}`}
+                          onClick={() => onOpenOntology(o.id)}
                         >
                           T{String(o.tier)} {o.prefix || o.label} ({o.publication_status})
-                        </span>
+                        </button>
                       ))}
                   </div>
                 )}

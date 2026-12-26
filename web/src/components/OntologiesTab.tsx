@@ -1,31 +1,103 @@
-import { useEffect, useState } from "react";
-import { api, type OntologyModule, type OntologyTerm } from "../api";
+import { useEffect, useMemo, useState } from "react";
+import {
+  api,
+  type OntologyGraphPayload,
+  type OntologyModule,
+  type OntologyModuleDetail,
+  type OntologyTerm,
+} from "../api";
+import type { GraphLayoutId, HashState } from "../urlState";
+import { InteractiveGraph } from "./InteractiveGraph";
 
-const TIERS = ["", "1", "2", "3", "4", "meta", "bridge"];
+const TIERS = ["", "1", "2", "3", "4", "bridge", "meta"];
 const STATUSES = ["", "catalog", "vendored", "example-tier4", "unpublished"];
 const KINDS = ["", "class", "object_property", "data_property", "annotation_property", "individual"];
 
-export function OntologiesTab() {
-  const [tier, setTier] = useState("");
-  const [status, setStatus] = useState("");
+interface OntologiesTabProps {
+  initialState: HashState;
+  onSyncHash: (patch: Partial<Record<keyof HashState, string | null | undefined>>, replace?: boolean) => void;
+  onOpenRepo: (repoName: string) => void;
+}
+
+export function OntologiesTab({ initialState, onSyncHash, onOpenRepo }: OntologiesTabProps) {
+  const [viewMode, setViewMode] = useState<"table" | "graph">(initialState.view ?? "graph");
+  const [layout, setLayout] = useState<GraphLayoutId>(initialState.layout ?? "tree-td");
+  const [tier, setTier] = useState(initialState.tier ?? "");
+  const [status, setStatus] = useState(initialState.status ?? "");
+  const [query, setQuery] = useState(initialState.q ?? "");
+  const [kind, setKind] = useState(initialState.kind ?? "");
+
   const [modules, setModules] = useState<OntologyModule[]>([]);
+  const [graphData, setGraphData] = useState<OntologyGraphPayload | null>(null);
   const [modLoading, setModLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [query, setQuery] = useState("");
-  const [kind, setKind] = useState("");
   const [terms, setTerms] = useState<OntologyTerm[]>([]);
   const [termLoading, setTermLoading] = useState(false);
+
+  const [selectedModId, setSelectedModId] = useState<string | null>(initialState.ont ?? null);
+  const [modDetail, setModDetail] = useState<OntologyModuleDetail | null>(null);
+  const [modDetailLoading, setModDetailLoading] = useState(false);
+  const [modTermFilter, setModTermFilter] = useState("");
+
+  useEffect(() => {
+    if (initialState.ont && initialState.ont !== selectedModId) {
+      setSelectedModId(initialState.ont);
+    }
+    if (initialState.view && initialState.view !== viewMode) setViewMode(initialState.view);
+    if (initialState.tier !== undefined && initialState.tier !== tier) setTier(initialState.tier);
+    if (initialState.status !== undefined && initialState.status !== status) setStatus(initialState.status);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialState.ont, initialState.view, initialState.tier, initialState.status]);
+
+  useEffect(() => {
+    onSyncHash(
+      {
+        tab: "ontologies",
+        view: viewMode,
+        layout: viewMode === "graph" ? layout : null,
+        tier: tier || null,
+        status: status || null,
+        ont: selectedModId || null,
+        q: query.trim() || null,
+        kind: kind || null,
+      },
+      true,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewMode, layout, tier, status, selectedModId, query, kind]);
 
   useEffect(() => {
     setModLoading(true);
     setError(null);
-    api
-      .ontologies(tier || undefined, status || undefined)
-      .then((res) => setModules(res.items))
+    Promise.all([
+      api.ontologies(tier || undefined, status || undefined),
+      api.ontologyGraph(tier || undefined, status || undefined),
+    ])
+      .then(([listRes, graphRes]) => {
+        setModules(listRes.items);
+        setGraphData(graphRes);
+      })
       .catch((err: Error) => setError(err.message))
       .finally(() => setModLoading(false));
   }, [tier, status]);
+
+  useEffect(() => {
+    if (!selectedModId) {
+      setModDetail(null);
+      return;
+    }
+    setModDetailLoading(true);
+    setModTermFilter("");
+    api
+      .ontologyModule(selectedModId)
+      .then(setModDetail)
+      .catch((err: Error) => {
+        setModDetail(null);
+        setError(err.message);
+      })
+      .finally(() => setModDetailLoading(false));
+  }, [selectedModId]);
 
   useEffect(() => {
     const q = query.trim();
@@ -44,19 +116,52 @@ export function OntologiesTab() {
     return () => window.clearTimeout(timer);
   }, [query, tier, kind]);
 
+  const filteredDetailTerms = useMemo(() => {
+    const list = modDetail?.terms ?? [];
+    const q = modTermFilter.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((t) =>
+      `${t.label} ${t.kind} ${t.iri} ${t.definition ?? ""}`.toLowerCase().includes(q),
+    );
+  }, [modDetail, modTermFilter]);
+
+  const selectModule = (id: string) => {
+    setSelectedModId(id);
+  };
+
   return (
     <section aria-labelledby="ont-heading">
       <div className="section-header">
         <h1 id="ont-heading" className="section-title" tabIndex={-1}>
           Ontologies (BFO 4-Tier Stack)
         </h1>
-        <span className="muted">{modules.length} modules</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="muted">
+            {modules.length} modules
+            {graphData ? ` • ${graphData.edges.length} imports` : ""}
+          </span>
+          <div className="view-toggle" role="group" aria-label="Ontology view mode">
+            <button
+              type="button"
+              aria-pressed={viewMode === "graph"}
+              onClick={() => setViewMode("graph")}
+            >
+              Graph View
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === "table"}
+              onClick={() => setViewMode("table")}
+            >
+              Table View
+            </button>
+          </div>
+        </div>
       </div>
 
       <div className="banner-note" role="note">
         <span>
-          <strong>Read-only ontology browser.</strong> Mutation and automated SHACL/HermiT update gates are deferred to{" "}
-          <span className="mono">docs/ONTOLOGY-UPDATE-ROADMAP.md</span>.
+          <strong>Read-only ontology browser.</strong> Click any module node or prefix to inspect imports, hosting repo, and searchable terms.
         </span>
         <span className="chip chip-info">ontology-ro MCP :8798</span>
       </div>
@@ -82,7 +187,7 @@ export function OntologiesTab() {
             ))}
           </select>
         </label>
-        <label className="field" style={{ minWidth: 240, flex: "1 1 240px" }}>
+        <label className="field" style={{ minWidth: 220, flex: "1 1 220px" }}>
           Live Term Search
           <input
             type="search"
@@ -144,13 +249,23 @@ export function OntologiesTab() {
                     <tr key={`${t.iri}-${i}`}>
                       <td style={{ fontWeight: 600 }}>{t.label}</td>
                       <td>
-                        <span className="chip">{t.kind}</span>
+                        <button
+                          type="button"
+                          className="chip chip-btn"
+                          onClick={() => setKind(t.kind)}
+                        >
+                          {t.kind}
+                        </button>
                       </td>
                       <td className="mono">{String(t.tier)}</td>
                       <td>
-                        <span className={`chip${t.status === "unpublished" ? " chip-warning" : " chip-info"}`}>
+                        <button
+                          type="button"
+                          className={`chip chip-btn${t.status === "unpublished" ? " chip-warning" : " chip-info"}`}
+                          onClick={() => selectModule(t.prefix)}
+                        >
                           {t.prefix}
-                        </span>
+                        </button>
                       </td>
                       <td>
                         {t.definition ? <div>{t.definition}</div> : null}
@@ -167,64 +282,253 @@ export function OntologiesTab() {
         </div>
       ) : null}
 
-      <h2 style={{ margin: "0 0 8px", fontSize: "1.05rem" }}>Ontology Modules</h2>
-      <div className="table-wrap" role="region" aria-label="Ontology modules" tabIndex={0}>
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th scope="col">Tier</th>
-              <th scope="col">Prefix</th>
-              <th scope="col">Label</th>
-              <th scope="col">Status</th>
-              <th scope="col">Terms</th>
-              <th scope="col">Repository</th>
-              <th scope="col">IRI</th>
-            </tr>
-          </thead>
-          <tbody>
-            {modLoading ? (
-              <tr>
-                <td colSpan={7} className="muted">
-                  Loading ontology modules...
-                </td>
-              </tr>
-            ) : modules.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="muted">
-                  No ontology modules found for selected filters.
-                </td>
-              </tr>
-            ) : (
-              modules.map((m) => (
-                <tr key={m.id}>
-                  <td className="mono">{String(m.tier)}</td>
-                  <td>
-                    <span className="chip chip-info">{m.prefix || "—"}</span>
-                  </td>
-                  <td style={{ fontWeight: 600 }}>{m.label}</td>
-                  <td>
-                    <span
-                      className={`chip${
-                        m.publication_status === "unpublished"
-                          ? " chip-warning"
-                          : m.publication_status === "catalog"
-                            ? " chip-success"
-                            : ""
-                      }`}
-                    >
-                      {m.publication_status}
-                    </span>
-                  </td>
-                  <td className="mono">{m.term_count ?? 0}</td>
-                  <td className="mono">{m.repo_name ?? "—"}</td>
-                  <td className="mono muted" style={{ fontSize: "0.75rem" }}>
-                    {m.iri}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+      <div className="split-layout">
+        <div>
+          {viewMode === "graph" ? (
+            <InteractiveGraph
+              nodes={graphData?.nodes ?? []}
+              edges={graphData?.edges ?? []}
+              layout={layout}
+              onLayoutChange={setLayout}
+              selectedNodeId={selectedModId}
+              onSelectNode={(n) => setSelectedModId(n?.id ?? null)}
+              clusterMode="tier"
+              loading={modLoading}
+              ariaLabel="Ontology stack import graph"
+              emptyMessage="No ontology modules match selected filters."
+            />
+          ) : (
+            <div className="table-wrap" role="region" aria-label="Ontology modules" tabIndex={0}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Tier</th>
+                    <th scope="col">Prefix</th>
+                    <th scope="col">Label</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Terms</th>
+                    <th scope="col">Repository</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {modLoading ? (
+                    <tr>
+                      <td colSpan={6} className="muted">
+                        Loading ontology modules...
+                      </td>
+                    </tr>
+                  ) : modules.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="muted">
+                        No ontology modules found for selected filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    modules.map((m) => (
+                      <tr
+                        key={m.id}
+                        className={`clickable${selectedModId === m.id ? " selected" : ""}`}
+                        onClick={() => selectModule(m.id)}
+                      >
+                        <td className="mono">{String(m.tier)}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="chip chip-info chip-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              selectModule(m.id);
+                            }}
+                          >
+                            {m.prefix || "—"}
+                          </button>
+                        </td>
+                        <td style={{ fontWeight: 600 }}>{m.label}</td>
+                        <td>
+                          <span
+                            className={`chip${
+                              m.publication_status === "unpublished"
+                                ? " chip-warning"
+                                : m.publication_status === "catalog"
+                                  ? " chip-success"
+                                  : ""
+                            }`}
+                          >
+                            {m.publication_status}
+                          </span>
+                        </td>
+                        <td className="mono">{m.term_count ?? 0}</td>
+                        <td className="mono">
+                          {m.repo_name ? (
+                            <button
+                              type="button"
+                              className="btn-link"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenRepo(m.repo_name!);
+                              }}
+                            >
+                              {m.repo_name}
+                            </button>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <aside className="panel" aria-label="Ontology module inspector">
+          <h2 style={{ margin: "0 0 8px", fontSize: "1rem" }}>Module Inspector</h2>
+          {!selectedModId ? (
+            <div className="muted" style={{ fontSize: "0.84rem" }}>
+              Select any ontology module node or table row to inspect its imports, hosting repository, publication status, and defined terms.
+            </div>
+          ) : modDetailLoading ? (
+            <div className="muted">Loading module details...</div>
+          ) : !modDetail ? (
+            <div className="muted">Module details unavailable.</div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span className="chip chip-info mono">T{modDetail.module.tier}</span>
+                  <strong>{modDetail.module.prefix || modDetail.module.label}</strong>
+                </div>
+                <span
+                  className={`chip${
+                    modDetail.module.publication_status === "unpublished"
+                      ? " chip-warning"
+                      : modDetail.module.publication_status === "catalog"
+                        ? " chip-success"
+                        : ""
+                  }`}
+                >
+                  {modDetail.module.publication_status}
+                </span>
+              </div>
+
+              {modDetail.module.definition ? (
+                <div style={{ fontSize: "0.84rem" }}>{modDetail.module.definition}</div>
+              ) : null}
+
+              <dl className="kv-grid">
+                <dt>Label</dt>
+                <dd>{modDetail.module.label}</dd>
+                <dt>IRI</dt>
+                <dd className="mono" style={{ fontSize: "0.75rem" }}>{modDetail.module.iri || "—"}</dd>
+                {modDetail.repo?.name ? (
+                  <>
+                    <dt>Hosted By</dt>
+                    <dd>
+                      <button
+                        type="button"
+                        className="btn-link mono"
+                        onClick={() => onOpenRepo(modDetail.repo!.slug || modDetail.repo!.name!)}
+                      >
+                        {modDetail.repo.name} →
+                      </button>
+                    </dd>
+                  </>
+                ) : null}
+                {modDetail.module.file_path ? (
+                  <>
+                    <dt>File</dt>
+                    <dd className="mono" style={{ fontSize: "0.75rem" }}>{modDetail.module.file_path}</dd>
+                  </>
+                ) : null}
+                <dt>Terms</dt>
+                <dd className="mono">{modDetail.terms.length}</dd>
+              </dl>
+
+              {modDetail.imported_modules.length > 0 ? (
+                <div>
+                  <h3 style={{ margin: "0 0 6px", fontSize: "0.86rem" }}>
+                    Imports ({modDetail.imported_modules.length})
+                  </h3>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {modDetail.imported_modules.map((im) => (
+                      <button
+                        key={im.id}
+                        type="button"
+                        className="chip chip-info chip-btn"
+                        onClick={() => selectModule(im.id)}
+                      >
+                        T{im.tier} {im.prefix || im.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {modDetail.imported_by.length > 0 ? (
+                <div>
+                  <h3 style={{ margin: "0 0 6px", fontSize: "0.86rem" }}>
+                    Imported By ({modDetail.imported_by.length})
+                  </h3>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {modDetail.imported_by.map((im) => (
+                      <button
+                        key={im.id}
+                        type="button"
+                        className="chip chip-btn"
+                        onClick={() => selectModule(im.id)}
+                      >
+                        T{im.tier} {im.prefix || im.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <div>
+                <h3 style={{ margin: "0 0 6px", fontSize: "0.86rem" }}>
+                  Defined Terms ({filteredDetailTerms.length})
+                </h3>
+                <input
+                  type="search"
+                  className="input"
+                  style={{ width: "100%", marginBottom: 8 }}
+                  value={modTermFilter}
+                  onChange={(e) => setModTermFilter(e.target.value)}
+                  placeholder="Filter terms in this module..."
+                />
+                {filteredDetailTerms.length === 0 ? (
+                  <div className="muted" style={{ fontSize: "0.82rem" }}>
+                    No terms match.
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap", maxHeight: 240, overflowY: "auto" }}>
+                    {filteredDetailTerms.slice(0, 120).map((t) => (
+                      <button
+                        key={t.iri}
+                        type="button"
+                        className="chip chip-btn"
+                        title={t.definition || t.iri}
+                        onClick={() => {
+                          setQuery(t.label);
+                          setKind("");
+                        }}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                    {filteredDetailTerms.length > 120 ? (
+                      <span className="muted" style={{ fontSize: "0.75rem" }}>
+                        +{filteredDetailTerms.length - 120} more
+                      </span>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </aside>
       </div>
     </section>
   );
