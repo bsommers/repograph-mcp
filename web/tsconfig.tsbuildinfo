@@ -1,1 +1,0 @@
-{"root":["./src/App.tsx","./src/api.ts","./src/main.tsx","./src/themes.ts","./src/urlState.ts","./src/components/GraphExplorerTab.tsx","./src/components/InteractiveGraph.tsx","./src/components/OntologiesTab.tsx","./src/components/OverviewTab.tsx","./src/components/ReposTab.tsx","./src/components/RingMark.tsx","./src/components/SchemaCypherTab.tsx"],"version":"5.9.3"}

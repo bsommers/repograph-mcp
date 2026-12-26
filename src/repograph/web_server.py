@@ -14,7 +14,7 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from repograph.config import get_settings
-from repograph.db.client import EVIDENCE_RANK, GraphDBClient, _REL_TYPE_MAP
+from repograph.db.client import _REL_TYPE_MAP, EVIDENCE_RANK, GraphDBClient
 
 WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 DEFAULT_HOST = os.environ.get("REPOGRAPH_WEB_HOST", "127.0.0.1")

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from rdflib import Graph, Literal, Namespace, RDF, RDFS, URIRef, XSD
+from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 
 CCO = Namespace("https://www.commoncoreontologies.org/")
 ASSESS = Namespace("https://bsommers.github.io/ontology-catalog/tier2/assessment#")

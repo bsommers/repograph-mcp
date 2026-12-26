@@ -5,7 +5,7 @@ from repograph.scanners.ontology import scan_ontologies
 
 __all__ = [
     "discover_repositories",
-    "scan_manifests_and_evidence",
     "extract_code_maps",
+    "scan_manifests_and_evidence",
     "scan_ontologies",
 ]

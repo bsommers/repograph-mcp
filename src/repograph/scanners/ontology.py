@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from rdflib import Graph, Namespace, OWL, RDF, RDFS
+from rdflib import OWL, RDF, RDFS, Graph, Namespace
 from rdflib.namespace import SKOS
 
 OCAT = Namespace("https://bsommers.github.io/ontology-catalog/meta#")
@@ -81,7 +81,7 @@ def _parse_ttl_module(
         "term_count": len(terms),
         "imports": imports,
         "terms": terms,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
     }
 
 

@@ -6,7 +6,7 @@ import shutil
 import signal
 import sqlite3
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -122,7 +122,7 @@ def _load_graphify(
         edges,
         {
             "source_path": str(graph_file),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(UTC).isoformat(),
             "raw_node_count": raw_node_count,
             "raw_edge_count": raw_edge_count,
             "truncated": truncated,
@@ -208,7 +208,7 @@ def _load_codegraph(
         edges,
         {
             "source_path": str(db_file),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(UTC).isoformat(),
             "raw_node_count": raw_node_count,
             "raw_edge_count": raw_edge_count,
             "truncated": truncated,
@@ -235,7 +235,7 @@ def _load_gitnexus_marker(repo_path: Path, repo_id: str) -> tuple[list[dict[str,
         [],
         {
             "source_path": str(gn_dir),
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(UTC).isoformat(),
             "raw_node_count": 1,
             "raw_edge_count": 0,
             "truncated": False,

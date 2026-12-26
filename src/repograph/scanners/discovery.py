@@ -4,7 +4,7 @@ import hashlib
 import os
 import re
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -162,7 +162,7 @@ def _inspect_repo(repo_path: Path) -> dict[str, Any]:
         "manifest_hash": mhash,
         "change_signature": sig,
         "is_worktree": is_worktree,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(UTC).isoformat(),
     }
 
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +26,8 @@ def _parse_iso(raw: str | None) -> datetime | None:
     except ValueError:
         return None
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def _within_lookback(repo: dict[str, Any], cutoff: datetime, has_prev_sig: bool) -> bool:
@@ -54,7 +54,7 @@ def run_poll(
     lookback_hours: float | None = None,
 ) -> dict[str, Any]:
     """Incremental zero-LLM repository and code-map polling pipeline."""
-    started_at = datetime.now(timezone.utc).isoformat()
+    started_at = datetime.now(UTC).isoformat()
     t0 = time.monotonic()
     scan_roots = roots if roots is not None else settings.scan_roots
     worker_count = max(1, workers if workers is not None else settings.codemap_workers)
@@ -64,7 +64,7 @@ def run_poll(
         else None
     )
     cutoff = (
-        datetime.now(timezone.utc) - timedelta(hours=effective_lookback_hours)
+        datetime.now(UTC) - timedelta(hours=effective_lookback_hours)
         if effective_lookback_hours is not None
         else None
     )
@@ -140,7 +140,7 @@ def run_poll(
         run_summary = {
             "id": f"urn:repograph:poll:{uuid.uuid4().hex[:12]}",
             "started_at": started_at,
-            "finished_at": datetime.now(timezone.utc).isoformat(),
+            "finished_at": datetime.now(UTC).isoformat(),
             "duration_s": duration_s,
             "mode": "force" if force else "incremental",
             "discovered": len(repos),
