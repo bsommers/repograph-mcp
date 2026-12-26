@@ -1,38 +1,30 @@
-# Repograph Checkpoint (2026-12-25)
+# Repograph Checkpoint
 
-## Live Services & Endpoints (all `active`)
-- `repograph-db.service`: Neo4j 5 Community (`bolt://127.0.0.1:7688`, HTTP `http://127.0.0.1:7474`)
-- `repograph-mcp.service`: Streamable HTTP MCP (`http://127.0.0.1:8797/mcp`, 12 tools)
-- `ontology-mcp.service`: Read-only Streamable HTTP MCP (`http://127.0.0.1:8798/mcp`, 7 tools)
-- `repograph-web.service`: Starlette API + `febuildkit` / `one-ring`-themed Web UI (`http://127.0.0.1:8799/`)
-- Cron: `15 */6 * * * /home/bill/src/repograph/scripts/poll.sh` (`--run-graphify`, AST-only, 0 LLM tokens)
+Updated: 2026-12-26
 
-## Repositories & Agent Wiring
-- Public repo: `https://github.com/bsommers/repograph-mcp` (`main`)
-  - Private `bsommers/repograph` was left untouched.
-- Ontology catalog: `https://github.com/bsommers/ontology-catalog` (`feat/tier3-repo-ecosystem` at `5f8ce84`)
-  - Added Tier-3 `ontologies/tier3/code-map/code-mapping.ttl` (`cmap:`), `shapes/code-mapping.shacl.ttl`, Tier-4 `examples/tier4/repograph-registry.ttl`, updated `catalog.json`, `catalog-v001.xml`, `tests/test_catalog.py` (97/97 passing).
-- Registered `repograph-mcp` & `ontology-mcp` in:
-  - `~/.gemini/config/mcp_config.json`, `~/.gemini/settings.json`, `~/.claude.json`, `~/.cursor/mcp.json`, `~/.codex/config.toml`, `~/.grok/config.toml`
-- Installed skills in `~/.agents/skills/`: `repograph-query`, `ontology-lookup`
+## Repositories & Git State
+- `/home/bill/src/repograph` (`https://github.com/bsommers/repograph-mcp`, branch `main`): clean and pushed
+  - `95956fe` — Normal / Bigger / Full Browser / Fullscreen graph window modes with `Esc` restore
+  - `d5abc35` — Interactive mini-maps (`InteractiveGraph`, `OntologyStackView`, `OverviewTab`), `GET /api/ontologies/scene` (`scene-1.0.0`), 3D Stack View & Tier-4 drill-down
+  - `b5be7cf` — `50,000` node / `150,000` edge caps, `raw_node_count`/`raw_edge_count`/`truncated`/`timed_out` metadata, `300s` soft / `600s` hard timeouts, `5` parallel workers, `1.5×` lookback window
+  - `bfb4c06` — `23` safe `ruff` autofixes + ignore/untrack `web/tsconfig.tsbuildinfo`
+- `/home/bill/src/ontology/ontology-catalog` (`https://github.com/bsommers/ontology-catalog`, branch `main`): clean and synced
+  - PR `#1` (`feat/tier3-repo-ecosystem`) verified (`ocat check: no findings`, `97 passed`), merged at `b9c1669` (`4e40412` added `graphify-out/` to `.gitignore`), remote branch deleted.
 
-## Current Graph Totals (after full AST-only `graphify` poll)
-- **254** repos | **259** code graphs | **219,840** graph nodes | **1,401** `reco:RelationEvidence` | **99** unique ontology modules | **0** LLM tokens used
+## Live Services & Data
+- All 4 systemd user units active: `repograph-db`, `repograph-mcp` (`127.0.0.1:8797/mcp`), `ontology-mcp` (`127.0.0.1:8798/mcp`), `repograph-web` (`http://127.0.0.1:8799/`)
+- Neo4j totals after `50k/150k` parallel re-ingest (`task-338`, `134.1s`, `0` failed, `0` timed out, `0` LLM tokens):
+  - `254` repos, `259` code graphs, **`867,158` graph nodes**, `1,401` evidence records, `99` ontologies
+  - Only `4 / 259` graphs still truncated at `50,000` nodes (`gortex` `94,203`, `dory-rocm` `67,754`, `zword` `56,301`, `kuzu_repo` `51,978`)
+- `GET /api/ontologies/scene`: `schemaVersion: "1.0.0"`, `4` graphs, `105` nodes, `101` edges, `6` Tier-4 drillable `repo:*` nodes
 
-## Web UI Upgrades (just completed)
-- `InteractiveGraph.tsx`: 5 layouts (`force`, `tree-td`, `tree-lr`, `radial`, `smart`), drag-to-pin + dblclick unpin, wheel zoom + `−`/`%`/`+`, pan, Fit/Reset/Unpin, in-viewport `Expand`/`Shrink` + OS `requestFullscreen()`/`exitFullscreen()`.
-- `GraphExplorerTab.tsx`: dependencies & code-map modes, filters, node/edge inspector with cross-tab jump actions, clickable shortest path.
-- `OntologiesTab.tsx`: Graph View / Table View toggle using `GET /api/ontologies/graph` & `GET /api/ontologies/module/{id:path}`, tier-grouped layout, clickable imports & hosting repo links, searchable terms.
-- `urlState.ts`: hash-synced state (`#tab=...&repo=...&tool=...&layout=...&ont=...`).
-
-## Research Decisions / Next Roadmap Items
-1. **Do NOT enable `graphify` LLM across all 254 repos** (high token cost, conceptual noise, zero call-graph precision gain). Keep 6h cron strictly 0-LLM; enable LLM extraction selectively only on doc/PDF-heavy repos (`~/src/ontology`, `~/src/research`) with `--exclude`.
-2. **Highest-ROI upgrade: SCIP ingestion** (`scip-python`, `scip-typescript`, `rust-analyzer`, `scip-go`) — covers 171/254 repos with compiler-grade cross-repo call graphs and 0 LLM tokens.
-3. **Selective complements**: `ast-grep` MCP (syntactic search), Joern CPG (security/taint on `~/src/security`, `~/src/rev`), Dependency Cruiser (TS/JS boundaries/cycles).
-4. **3D ontology companion**: `~/src/graphics/ontology-graph-visualizer` already consumes `BFO-4-tier`'s `scene-1.0.0.schema.json`.
-5. **Deferred ontology write workflow**: see `docs/ONTOLOGY-UPDATE-ROADMAP.md`.
-
-## Exact Resume Command (fresh session)
+## Resume Check
 ```bash
 /home/bill/src/repograph/scripts/repograph-quick.sh health && systemctl --user --no-pager is-active repograph-db.service repograph-mcp.service ontology-mcp.service repograph-web.service
 ```
+
+## Remaining Optional Enhancements
+1. SCIP code-map scanner (`*.scip` → Neo4j `GraphNode`/`CODE_EDGE` with canonical package URIs for cross-repo call graphs).
+2. Optional `?scene=` / `postMessage` auto-loader inside `bsommers/ontology-graph-visualizer` (currently 45 commits ahead locally; left untouched).
+3. Future governed ontology write workflow per `docs/ONTOLOGY-UPDATE-ROADMAP.md` (keeping `ontology-mcp` read-only).
+4. Optional selective LLM doc extraction only for doc/PDF-heavy repos (`~/src/ontology`, `~/src/research`); keep cron strictly `0`-LLM.
