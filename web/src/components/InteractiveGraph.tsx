@@ -24,6 +24,8 @@ interface ClusterHull {
   color: string;
 }
 
+export type GraphSizeMode = "normal" | "large" | "browser" | "fullscreen";
+
 export interface InteractiveGraphProps {
   nodes: GraphNodeData[];
   edges: GraphEdgeData[];
@@ -506,17 +508,33 @@ export function InteractiveGraph({
   const [hoveredEdgeIdx, setHoveredEdgeIdx] = useState<number | null>(null);
   const [viewport, setViewport] = useState({ x: 0, y: 0, scale: 1 });
   const [resetTick, setResetTick] = useState(0);
-  const [isMaximized, setIsMaximized] = useState(false);
-  const [isOsFullscreen, setIsOsFullscreen] = useState(false);
+  const [sizeMode, setSizeMode] = useState<GraphSizeMode>("normal");
 
-  // Sync OS fullscreen state + Escape to exit browser maximize
+  const isLarge = sizeMode === "large";
+  const isMaximized = sizeMode === "browser";
+  const isOsFullscreen = sizeMode === "fullscreen";
+
+  // Sync OS fullscreen state + Escape to return to normal from any enlarged mode
   useEffect(() => {
     const onFsChange = () => {
-      setIsOsFullscreen(Boolean(document.fullscreenElement && document.fullscreenElement === frameRef.current));
+      const active = Boolean(document.fullscreenElement && document.fullscreenElement === frameRef.current);
+      setSizeMode((prev) => {
+        if (active) return "fullscreen";
+        return prev === "fullscreen" ? "normal" : prev;
+      });
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isMaximized && !document.fullscreenElement) {
-        setIsMaximized(false);
+      if (e.key !== "Escape") return;
+      if (document.fullscreenElement) {
+        // Browser exits native fullscreen automatically on Esc; mirror state safely
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (sizeMode === "large" && (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT")) {
+        return;
+      }
+      if (sizeMode !== "normal") {
+        setSizeMode("normal");
       }
     };
     document.addEventListener("fullscreenchange", onFsChange);
@@ -525,7 +543,7 @@ export function InteractiveGraph({
       document.removeEventListener("fullscreenchange", onFsChange);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [isMaximized]);
+  }, [sizeMode]);
 
   // Prevent background scroll when maximized in browser viewport
   useEffect(() => {
@@ -537,25 +555,28 @@ export function InteractiveGraph({
     };
   }, [isMaximized]);
 
-  const toggleMaximize = () => {
-    if (isOsFullscreen) {
-      document.exitFullscreen?.().catch(() => {});
-    }
-    setIsMaximized((v) => !v);
-  };
-
-  const toggleOsFullscreen = () => {
+  const applySizeMode = (next: GraphSizeMode) => {
     const el = frameRef.current;
-    if (!el) return;
+    if (next === "fullscreen") {
+      if (!el) return;
+      if (document.fullscreenElement === el) {
+        document.exitFullscreen?.().catch(() => {});
+        setSizeMode("normal");
+      } else {
+        el.requestFullscreen?.()
+          .then(() => setSizeMode("fullscreen"))
+          .catch(() => {
+            // Fallback to full-browser overlay if Fullscreen API is blocked
+            setSizeMode("browser");
+          });
+      }
+      return;
+    }
     if (document.fullscreenElement === el) {
       document.exitFullscreen?.().catch(() => {});
-    } else {
-      setIsMaximized(false);
-      el.requestFullscreen?.().catch(() => {
-        // Fallback to browser-viewport maximize if Fullscreen API blocked
-        setIsMaximized(true);
-      });
     }
+    // Clicking active enlarged mode returns to normal
+    setSizeMode((prev) => (prev === next && next !== "normal" ? "normal" : next));
   };
 
   const dragRef = useRef<
@@ -908,11 +929,16 @@ export function InteractiveGraph({
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
   const anyFullscreen = isMaximized || isOsFullscreen;
+  const stageStyle = anyFullscreen
+    ? { height: "100%", flex: "1 1 auto" }
+    : isLarge
+      ? { height: "min(78vh, 860px)" }
+      : { height };
 
   return (
     <div
       ref={frameRef}
-      className={`graph-frame${isMaximized ? " graph-frame-maximized" : ""}${isOsFullscreen ? " graph-frame-fullscreen" : ""}`}
+      className={`graph-frame${isLarge ? " graph-frame-large" : ""}${isMaximized ? " graph-frame-maximized" : ""}${isOsFullscreen ? " graph-frame-fullscreen" : ""}`}
     >
       <div className="graph-toolbar" role="toolbar" aria-label="Graph controls">
         <div className="graph-pill-group" role="group" aria-label="Layout algorithm">
@@ -966,31 +992,61 @@ export function InteractiveGraph({
             Unpin{pinnedIds.size > 0 ? ` (${pinnedIds.size})` : ""}
           </button>
 
-          <button
-            type="button"
-            className={`btn btn-sm${isMaximized ? " btn-primary" : ""}`}
-            onClick={toggleMaximize}
-            aria-pressed={isMaximized}
-            title={isMaximized ? "Restore graph size (Esc)" : "Expand graph to fill browser window"}
-          >
-            {isMaximized ? "⤡ Shrink" : "⤢ Expand"}
-          </button>
-          <button
-            type="button"
-            className={`btn btn-sm${isOsFullscreen ? " btn-primary" : ""}`}
-            onClick={toggleOsFullscreen}
-            aria-pressed={isOsFullscreen}
-            title={isOsFullscreen ? "Exit OS fullscreen (Esc)" : "Enter true OS fullscreen"}
-          >
-            {isOsFullscreen ? "Exit Fullscreen" : "⛶ Fullscreen"}
-          </button>
+          <div className="graph-pill-group" role="group" aria-label="Graph window size">
+            <button
+              type="button"
+              className={`graph-pill${sizeMode === "normal" ? " active" : ""}`}
+              aria-pressed={sizeMode === "normal"}
+              onClick={() => applySizeMode("normal")}
+              title="Default graph size"
+            >
+              Normal
+            </button>
+            <button
+              type="button"
+              className={`graph-pill${isLarge ? " active" : ""}`}
+              aria-pressed={isLarge}
+              onClick={() => applySizeMode("large")}
+              title="Make graph bigger and full width (Esc to restore)"
+            >
+              ⤢ Bigger
+            </button>
+            <button
+              type="button"
+              className={`graph-pill${isMaximized ? " active" : ""}`}
+              aria-pressed={isMaximized}
+              onClick={() => applySizeMode("browser")}
+              title="Fill browser window (Esc to restore)"
+            >
+              □ Full Browser
+            </button>
+            <button
+              type="button"
+              className={`graph-pill${isOsFullscreen ? " active" : ""}`}
+              aria-pressed={isOsFullscreen}
+              onClick={() => applySizeMode("fullscreen")}
+              title="Enter true OS fullscreen (Esc to restore)"
+            >
+              ⛶ Fullscreen
+            </button>
+          </div>
+          {sizeMode !== "normal" ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => applySizeMode("normal")}
+              title="Return to normal size (Esc)"
+            >
+              Esc ✕
+            </button>
+          ) : null}
         </div>
       </div>
 
       <svg
         ref={svgRef}
         className="graph-stage"
-        style={anyFullscreen ? { height: "100%", flex: "1 1 auto" } : { height }}
+        style={stageStyle}
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         role="img"
         aria-label={ariaLabel}
@@ -1176,7 +1232,7 @@ export function InteractiveGraph({
 
       <div className="graph-footer">
         <span className="graph-kbd-hints">
-          <kbd>wheel</kbd> zoom • <kbd>drag</kbd> pan / move node • <kbd>dblclick</kbd> unpin • <kbd>Esc</kbd> exit fullscreen
+          <kbd>wheel</kbd> zoom • <kbd>drag</kbd> pan / move node • <kbd>dblclick</kbd> unpin • <kbd>Esc</kbd> return to normal
         </span>
         {activeNodeId && nodeMap.get(activeNodeId) ? (
           <span>
