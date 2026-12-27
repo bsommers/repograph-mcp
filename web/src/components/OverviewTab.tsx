@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Card, MetricCard } from "framekit/react";
+import { Card, MetricCard } from "@bsommers/framekit/react";
 import { api, type GraphPayload, type OntologyGraphPayload, type StatusResponse } from "../api";
 import type { TabId } from "../urlState";
 

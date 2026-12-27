@@ -9,7 +9,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 8799"
   },
   "dependencies": {
-    "framekit": "file:/home/bill/src/frontend/frontend_buildkit",
+    "@bsommers/framekit": "file:../../frontend/frontend_buildkit",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

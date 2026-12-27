@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { EmptyState } from "framekit/react";
+import { EmptyState } from "@bsommers/framekit/react";
 import { api, type DependenciesResponse, type RepoDetail, type RepoListItem } from "../api";
 
 export function ReposTab({

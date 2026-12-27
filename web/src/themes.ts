@@ -1,4 +1,4 @@
-import { mixHex, type FrameColors, type FramekitTheme, type TonePalette } from "framekit/react";
+import { mixHex, type FrameColors, type FramekitTheme, type TonePalette } from "@bsommers/framekit/react";
 
 export type ThemeId = "mordor" | "illuminated" | "dark" | "light";
 
