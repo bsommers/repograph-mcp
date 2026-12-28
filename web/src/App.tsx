@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
-import { ThemeRoot } from "framekit/react";
+import { ThemeRoot } from "@bsommers/framekit/react";
 import {
   FRAMEKIT_THEMES,
   THEME_ORDER,
